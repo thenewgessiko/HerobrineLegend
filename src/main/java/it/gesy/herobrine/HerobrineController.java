@@ -471,7 +471,6 @@ public final class HerobrineController implements Listener {
             int clientProtocol = PacketEvents.getAPI().getPlayerManager().getClientVersion(player).getProtocolVersion();
             boolean basic = plugin.getConfig().getBoolean("doppelganger.basic-packets",false);
             int skinIndex = basic ? -1 : MirrorReplay.skinIndex(serverProtocol,clientProtocol);
-            if (pair.layered() && skinIndex<0) return false;
             mode = Mode.MIRROR;
             modeTicks = 0;
             forcedAttack = false;
@@ -479,7 +478,7 @@ public final class HerobrineController implements Listener {
             target = player;
             npcLocation = spawn;
             plugin.getLogger().info("Doppelganger spawn: server=" + serverProtocol
-                    + " client=" + clientProtocol + " skinIndex=" + skinIndex + " basic=" + basic + " layered="+pair.layered());
+                    + " client=" + clientProtocol + " skinIndex=" + skinIndex + " basic=" + basic + " eyesOnBase=true");
             mirror = new MirrorReplay(player,spawn,pair,basic,skinIndex);
             showMirror(false);
             horrorManager.onMirror(player);
@@ -497,7 +496,7 @@ public final class HerobrineController implements Listener {
 
     private UserProfile mirrorProfile(boolean reveal) {
         UUID id = mirror.pair.profileId(target.getUniqueId(),reveal);
-        MirrorSkins.Signed texture = reveal ? mirror.pair.corrupted() : mirror.pair.normal();
+        MirrorSkins.Signed texture = mirror.pair.texture(reveal);
         String name = (reveal ? "HLc" : "HLm") + id.toString().substring(0,8);
         return new UserProfile(id,name,List.of(new TextureProperty("textures",texture.value(),texture.signature())));
     }
@@ -524,7 +523,7 @@ public final class HerobrineController implements Listener {
         }
         if (reveal) {
             pendingMirrorProfile = null;
-        } else if (!mirror.basicPackets && !mirror.pair.layered()) {
+        } else if (!mirror.basicPackets) {
             // Announce the second profile only to the viewer. No second entity or TAB entry.
             UserProfile next = mirrorProfile(true);
             pendingMirrorProfile = next.getUUID();
@@ -532,7 +531,7 @@ public final class HerobrineController implements Listener {
                     new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(next));
             PacketEvents.getAPI().getProtocolManager().sendPacket(channel,info);
         }
-        mirror.spawned(npc,reveal);
+        mirror.spawned(npc);
         npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
     }
 
@@ -584,7 +583,7 @@ public final class HerobrineController implements Listener {
             mirror.pose(npc,f.crouch(),f.sprint());
             if (!mirror.basicPackets && !mirror.worn.equals(f.gear())) {
                 mirror.worn = f.gear();
-                mirror.worn.apply(npc,false);
+                mirror.worn.apply(npc);
             }
             if (!mirror.basicPackets && f.swing()) MirrorReplay.swing(npc,this::swingMainArm);
         }
@@ -593,12 +592,9 @@ public final class HerobrineController implements Listener {
         if (tick == MirrorReplay.CORRUPT) target.playSound(npcLocation,Sound.AMBIENT_CAVE,1f,.75f);
         faceTarget();
         if (tick == MirrorReplay.REVEAL) {
-            if (mirror.pair.layered()) {
-                mirror.updateAppearance(npc,true);
-            } else {
-                clearMirrorProfile();
-                showMirror(true);
-            }
+            // Replace only the viewer's NPC, keeping the encounter clock, gaze and gear.
+            clearMirrorProfile();
+            showMirror(true);
             target.playSound(npcLocation,Sound.ENTITY_WARDEN_AGITATED,1f,.60f);
         }
     }

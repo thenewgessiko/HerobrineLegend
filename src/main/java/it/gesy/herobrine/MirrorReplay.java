@@ -44,10 +44,10 @@ final class MirrorReplay {
         private static ItemStack copy(ItemStack item) {
             return item == null ? new ItemStack(org.bukkit.Material.AIR) : item.clone();
         }
-        void apply(NPC npc, boolean reveal) {
+        void apply(NPC npc) {
             npc.setMainHand(fromBukkitItemStack(main));
             npc.setOffHand(fromBukkitItemStack(off));
-            npc.setHelmet(reveal ? null : fromBukkitItemStack(head));
+            npc.setHelmet(fromBukkitItemStack(head));
             npc.setChestplate(fromBukkitItemStack(chest));
             npc.setLeggings(fromBukkitItemStack(legs));
             npc.setBoots(fromBukkitItemStack(feet));
@@ -103,24 +103,16 @@ final class MirrorReplay {
         return serverIndex == layerSlot(clientProtocol) ? serverIndex : -1;
     }
 
-    void spawned(NPC npc, boolean reveal) {
+    void spawned(NPC npc) {
         flags = 0;
         if (basicPackets) return;
-        updateAppearance(npc,reveal);
-    }
-
-    static byte layerMask(boolean layered, boolean reveal) {
-        return (byte)(layered && !reveal ? 0x3f : 0x7f);
-    }
-
-    void updateAppearance(NPC npc, boolean reveal) {
         if (skinIndex >= 0) {
             var layers = new WrapperPlayServerEntityMetadata(npc.getId(),java.util.List.of(
-                    new EntityData<>(skinIndex,EntityDataTypes.BYTE,layerMask(pair.layered(),reveal))));
+                    new EntityData<>(skinIndex,EntityDataTypes.BYTE,(byte)127)));
             for (Object channel : npc.getChannels())
                 PacketEvents.getAPI().getProtocolManager().sendPacket(channel,layers);
         }
-        worn.apply(npc,reveal);
+        worn.apply(npc);
     }
 
     MirrorReplay(Player p, Location spawn, MirrorSkins.Pair pair, boolean basicPackets, int skinIndex) {

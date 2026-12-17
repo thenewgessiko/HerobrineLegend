@@ -83,11 +83,8 @@ public final class MirrorChecks {
         check(pair.profileId(owner,true).equals(pair.profileId(owner,true)));
         check(!pair.profileId(owner,false).equals(pair.profileId(owner,true)));
         check(!pair.profileId(owner,true).equals(owner));
-        var single=MirrorSkins.Pair.layered(pair.normal());
-        check(single.profileId(owner,true).equals(single.profileId(owner,false)));
-        check(!single.profileId(owner,true).equals(single.profileId(java.util.UUID.randomUUID(),true)));
-        check(layerMask(true,false)==63 && layerMask(true,true)==127);
-        check(layerMask(false,false)==127 && layerMask(false,true)==127);
+        check(pair.texture(false).equals(pair.normal()) && pair.texture(true).equals(pair.corrupted()));
+        check(!pair.profileId(owner,true).equals(pair.profileId(java.util.UUID.randomUUID(),true)));
         var standard = MirrorSkins.Layout.load(config).forPlayer("Any");
         check(standard.equals(new MirrorSkins.Eyes(2,2,4,1)));
         config.set("doppelganger.eye-rows.Other",3);
@@ -117,14 +114,10 @@ public final class MirrorChecks {
                 var eye=layout.resolve(sample,"unknown");
                 for(int y=0;y<16;y++) for(int x=32;x<64;x++) sample.setRGB(x,y,0);
                 sample.setRGB(40,8,0xff123456);
-                var layered=MirrorSkins.read(MirrorSkins.png(MirrorSkins.layered(sample,eye)));
-                check(layered.getRGB(8,8)==0xff123456);
+                var flat=MirrorSkins.read(MirrorSkins.png(MirrorSkins.corrupt(sample,eye)));
                 for(int y=0;y<height;y++) for(int x=0;x<64;x++) {
-                    if(y>=16) check(layered.getRGB(x,y)==sample.getRGB(x,y));
-                    else if(x>=32) {
-                        boolean white=y>=8+top && y<8+top+rows && (x==41||x==42||x==45||x==46);
-                        check(layered.getRGB(x,y)==(white?0xffffffff:0));
-                    } else if(x!=8 || y!=8) check(layered.getRGB(x,y)==sample.getRGB(x,y));
+                    boolean white=y>=8+top && y<8+top+rows && java.util.Set.of(9,10,13,14).contains(x%32);
+                    check(flat.getRGB(x,y)==(white?(x<32?-1:0):sample.getRGB(x,y)));
                 }
                 var manual=new MirrorSkins.Layout(standard,java.util.Map.of(),false);
                 check(manual.resolve(sample,"unknown").equals(standard));

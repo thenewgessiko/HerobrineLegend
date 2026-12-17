@@ -21,12 +21,10 @@ final class MirrorSkins {
             if (value.isBlank() || signature.isBlank()) throw new IllegalArgumentException("Empty texture");
         }
     }
-    record Pair(Signed normal, Signed corrupted, boolean layered) {
-        Pair(Signed normal, Signed corrupted) { this(normal,corrupted,false); }
-        static Pair layered(Signed texture) { return new Pair(texture,texture,true); }
+    record Pair(Signed normal, Signed corrupted) {
+        Signed texture(boolean reveal) { return reveal ? corrupted : normal; }
         UUID profileId(UUID owner, boolean reveal) {
-            if (layered) reveal=false;
-            String texture = (reveal ? corrupted : normal).value();
+            String texture = texture(reveal).value();
             String key = "HerobrineLegend/mirror/" + owner + "/" + reveal + "/" + texture;
             return UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
@@ -65,10 +63,6 @@ final class MirrorSkins {
         if (!config.getBoolean("doppelganger.enabled", true)) return;
         boolean upload = config.getBoolean("doppelganger.upload-to-mineskin", true);
         Layout layout = Layout.load(config);
-        int protocol = com.github.retrooper.packetevents.PacketEvents.getAPI()
-                .getServerManager().getVersion().getProtocolVersion();
-        boolean layers = !config.getBoolean("doppelganger.basic-packets",false)
-                && MirrorReplay.skinIndex(protocol,protocol)>=0;
         loading = null;
         job = worker.submit(() -> {
             try {
@@ -95,21 +89,11 @@ final class MirrorSkins {
                             Eyes eyes = layout.resolve(original,name);
                             byte[] dark = png(corrupt(original, eyes));
                             Files.write(folder.resolve("corrupted").resolve(filename), dark);
-                            Pair textures;
-                            if (layers) {
-                                try {
-                                    textures = Pair.layered(sign(png(layered(original,eyes)), upload));
-                                } catch (IOException failure) {
-                                    log.warning("Eye layer unavailable for "+name+": "+failure.getMessage()
-                                            +". Checking cached profiles.");
-                                    textures = new Pair(sign(normal,false),sign(dark,false));
-                                }
-                            } else {
-                                textures = new Pair(sign(normal,upload),sign(dark,upload));
-                            }
+                            // Sign the exact files used for the previews, including the original head overlay.
+                            Pair textures = new Pair(sign(normal,upload),sign(dark,upload));
                             if (generation != version) return;
                             ready.put(name, textures);
-                            log.info("Doppelganger ready: " + name + " eyes=" + eyes.width()+"x"+eyes.height()+" row="+eyes.row()+" layered="+textures.layered());
+                            log.info("Doppelganger ready: " + name + " eyes=" + eyes.width()+"x"+eyes.height()+" row="+eyes.row()+" eyesOnBase=true");
                         } catch (InterruptedException stopped) { return; }
                         catch (Exception e) { log.warning("Doppelganger skipped " + filename + ": " + e.getMessage()); }
                         finally { queue.remove(name); }
@@ -247,31 +231,6 @@ final class MirrorSkins {
         // Four or more contiguous strong rows usually mean a mask or hairstyle.
         if (scores[first-1]>=30 || scores[last+1]>=30) return fallback;
         return new Eyes(2,last-first+1,first,1);
-    }
-
-    // Bake the visible head into the base once. Reserve the hat bit for the eyes.
-    static BufferedImage layered(BufferedImage source, Eyes eyes) {
-        eyes.validate();
-        int h=source.getHeight();
-        BufferedImage out=new BufferedImage(64,h,BufferedImage.TYPE_INT_ARGB);
-        out.setRGB(0,0,64,h,source.getRGB(0,0,64,h,null,0,64),0,64);
-        boolean legacyOpaque=h==32;
-        for(int y=0;y<16 && legacyOpaque;y++) for(int x=32;x<64;x++)
-            if((source.getRGB(x,y)>>>24)<128) legacyOpaque=false;
-        var g=out.createGraphics();
-        try {
-            if(!legacyOpaque) {
-                g.drawImage(source,0,8,32,16,32,8,64,16,null);
-                g.drawImage(source,8,0,24,8,40,0,56,8,null);
-            }
-            g.setComposite(java.awt.AlphaComposite.Clear);
-            g.fillRect(32,0,32,16);
-            g.setComposite(java.awt.AlphaComposite.Src);
-            g.setColor(java.awt.Color.WHITE);
-            for(int x:new int[]{40+eyes.column(),48-eyes.column()-eyes.width()})
-                g.fillRect(x,8+eyes.row(),eyes.width(),eyes.height());
-        } finally { g.dispose(); }
-        return out;
     }
 
     static BufferedImage corrupt(BufferedImage source, Eyes eyes) {
