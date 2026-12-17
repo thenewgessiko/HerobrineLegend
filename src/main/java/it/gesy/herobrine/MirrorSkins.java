@@ -31,6 +31,11 @@ final class MirrorSkins {
     private final Path folder;
     private final java.util.logging.Logger log;
     private Future<?> job;
+    private volatile Set<String> loading = Set.of();
+    boolean pending(String name) {
+        return job != null && !job.isDone() && (loading == null ||
+                loading.contains(name.toLowerCase(Locale.ROOT)));
+    }
     private volatile long generation;
     private long nextRequest;
 
@@ -46,19 +51,29 @@ final class MirrorSkins {
         long version = ++generation;
         if (job != null) job.cancel(true);
         ready.clear();
+        loading = Set.of();
         var config = plugin.getConfig();
         if (!config.getBoolean("doppelganger.enabled", true)) return;
         boolean upload = config.getBoolean("doppelganger.upload-to-mineskin", false);
         Layout layout = Layout.load(config);
+        loading = null;
         job = worker.submit(() -> {
             try {
                 Files.createDirectories(folder.resolve("corrupted"));
                 Files.createDirectories(folder.resolve("cache"));
                 try (var files = Files.list(folder)) {
-                    for (Path file : files.filter(f -> Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)).toList()) {
+                    var inputs = files.filter(f -> Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS))
+                            .filter(f -> f.getFileName().toString().matches("(?i)[a-z0-9_]{1,16}[.]png")).toList();
+                    Set<String> queue = ConcurrentHashMap.newKeySet();
+                    for (Path file : inputs) {
+                        String n = file.getFileName().toString();
+                        queue.add(n.substring(0,n.length()-4).toLowerCase(Locale.ROOT));
+                    }
+                    if (generation != version) return;
+                    loading = queue;
+                    for (Path file : inputs) {
                         if (generation != version) return;
                         String filename = file.getFileName().toString();
-                        if (!filename.matches("(?i)[a-z0-9_]{1,16}\\.png")) continue;
                         String name = filename.substring(0, filename.length()-4).toLowerCase(Locale.ROOT);
                         try {
                             if (Files.size(file) > 1024*1024) throw new IOException("PNG too large");
@@ -73,6 +88,7 @@ final class MirrorSkins {
                             log.info("Doppelganger ready: " + name);
                         } catch (InterruptedException stopped) { return; }
                         catch (Exception e) { log.warning("Doppelganger skipped " + filename + ": " + e.getMessage()); }
+                        finally { queue.remove(name); }
                     }
                 }
             } catch (IOException e) { log.warning("Skin directory: " + e.getMessage()); }
@@ -163,7 +179,7 @@ final class MirrorSkins {
         String start = "--"+boundary+"\r\nContent-Disposition: form-data; name=\"visibility\"\r\n\r\nunlisted\r\n--"
             +boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n";
         var builder = HttpRequest.newBuilder(URI.create("https://api.mineskin.org/v2/generate"))
-            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev1")
+            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev2")
             .header("Content-Type","multipart/form-data; boundary="+boundary);
         String key = System.getenv("MINESKIN_API_KEY");
         if (key != null && !key.isBlank()) builder.header("Authorization","Bearer "+key.trim());

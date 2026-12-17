@@ -7,17 +7,41 @@ import static it.gesy.herobrine.MirrorReplay.*;
 public final class MirrorChecks {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
-        for(int fear=0;fear<=100;fear++) {
-            int hits=0;
-            for(int i=0;i<100;i++) if (selected(fear,20,i)) hits++;
-            check(hits==(fear>=30 && fear<100?20:0));
-        }
-        check(selected(95,100,99.99) && !selected(30,0,0));
         int frames=0;
         for(int tick=0;tick<END;tick++) if(replaying(tick)) check(tick==40+frames++);
         check(frames==200 && STOP==240 && CORRUPT==300 && REVEAL==320 && END==360);
         var config = new org.bukkit.configuration.file.YamlConfiguration();
         config.load(new java.io.File("src/main/resources/config.yml"));
+        for(int fear=0;fear<=100;fear++) {
+            check(selected(fear,config)==(fear==40 || fear==75 || fear==90));
+        }
+        var old = new org.bukkit.configuration.file.YamlConfiguration();
+        old.loadFromString("doppelganger:\n  chance-percent: 100\n  upload-to-mineskin: true\nskin-corruption:\n  eye-height: 1\n");
+        check(migrate(old) && !migrate(old));
+        check(!old.contains("doppelganger.chance-percent") && old.getBoolean("doppelganger.upload-to-mineskin"));
+        check(old.getInt("skin-corruption.eye-height")==1);
+        for(int cycle=0;cycle<2;cycle++) {
+            int mirrors=0, normal=0, aggressive=0;
+            for(int start=30;start<100;start+=5) {
+                var plan = FearRoadmap.choose(start,false,old);
+                int after = start + 5;
+                check(!plan.hunting() && plan.start()==start);
+                if (plan.mirror()) mirrors++;
+                else if (plan.aggressive()) aggressive++;
+                else normal++;
+                if (after==65) check(!plan.aggressive());
+                if (after==100) {
+                    check(plan.aggressive() && !plan.mirror());
+                    var hunt = FearRoadmap.choose(after,true,old);
+                    check(hunt.hunting() && !hunt.mirror());
+                }
+            }
+            check(mirrors==3 && normal==6 && aggressive==5);
+        }
+        old.set("doppelganger.fear-levels",java.util.List.of(10,55,100));
+        check(!selected(10,old) && selected(55,old) && !selected(40,old) && !selected(100,old));
+        old.set("doppelganger.enabled",false);
+        check(!selected(55,old));
         var standard = MirrorSkins.Layout.load(config).forPlayer("Any");
         check(standard.equals(new MirrorSkins.Eyes(2,2,4,1)));
         config.set("doppelganger.eye-rows.Other",3);
@@ -54,6 +78,6 @@ public final class MirrorChecks {
         } catch(IOException expected) { }
         check(MirrorSkins.parse("{\"skin\":{\"texture\":{\"data\":{\"value\":\"A\",\"signature\":\"B\"}}}}")
                 .equals(new MirrorSkins.Signed("A","B")));
-        System.out.println("PASS: Fear thresholds, roll, replay, timeline, PNGs, signed response parser");
+        System.out.println("PASS: fixed Fear levels, migration, two cycles, replay, timeline, PNGs, signed response parser");
     }
 }

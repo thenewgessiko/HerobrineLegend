@@ -107,7 +107,7 @@ public final class HorrorManager {
                     && soundscape.playLowFearAmbient(player)) {
                 addFear(player, plugin.getConfig().getInt("fear.triggers.hear-sound", 5));
             }
-            if (hallucinationDue) {
+            if (hallucinationDue && getFear(player) < 30) {
                 double chance = plugin.getConfig().getDouble("horror.hallucinations.chance-percent", 20.0);
                 int level = fear.getOrDefault(player.getUniqueId(), 0);
                 if (random.nextDouble() * 100 < Math.min(100, chance + level * .25)) {

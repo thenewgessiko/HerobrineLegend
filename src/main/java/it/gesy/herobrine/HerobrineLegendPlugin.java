@@ -20,7 +20,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
     private static final List<String> PLAYER_ARGUMENT_COMMANDS = Collections.unmodifiableList(Arrays.asList(
             "jumpscare", "attack", "fear", "setfear"));
     private static final List<String> FEAR_VALUES = Collections.unmodifiableList(Arrays.asList(
-            "0", "5", "25", "30", "50", "65", "75", "99", "100"));
+            "0", "5", "25", "30", "40", "50", "65", "75", "90", "95", "99", "100"));
     private RitualManager ritualManager;
     private HorrorManager horrorManager;
     private EncounterState encounterState;
@@ -33,6 +33,10 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         try {
             var current = new org.bukkit.configuration.file.YamlConfiguration();
             current.load(path.toFile());
+            if (MirrorReplay.migrate(current)) {
+                current.save(path.toFile());
+                reloadConfig();
+            }
             if (current.contains("doppelganger") && current.contains("skin-corruption")) return;
             try (var stream = getResource("config.yml")) {
                 if (stream == null) return;
@@ -83,7 +87,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.5-dev1 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev2 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }

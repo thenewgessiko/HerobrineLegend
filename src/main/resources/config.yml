@@ -252,7 +252,8 @@ soundscape:
 # A private alternative to a natural stalking encounter.
 doppelganger:
   enabled: true
-  chance-percent: 20
+  # Exact Fear BEFORE the +5 for this appearance.
+  fear-levels: [40, 75, 90]
   # Place <nickname>.png in plugins/HerobrineLegend/skins/ then reload.
   # Allow sending original and white-eye PNGs to MineSkin for signing.
   # Unlisted textures are not private. No files are sent by default.

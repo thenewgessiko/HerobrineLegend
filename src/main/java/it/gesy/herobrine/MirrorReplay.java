@@ -15,8 +15,20 @@ import static io.github.retrooper.packetevents.util.SpigotConversionUtil.fromBuk
 
 final class MirrorReplay {
     static final int DELAY=40, STOP=240, CORRUPT=300, REVEAL=320, END=360;
-    static boolean selected(int fear, double chance, double roll) {
-        return fear>=30 && fear<100 && roll < Math.min(100,Math.max(0,chance));
+    static final java.util.List<Integer> DEFAULT_LEVELS = java.util.List.of(40,75,90);
+
+    static boolean migrate(org.bukkit.configuration.ConfigurationSection config) {
+        if (!config.isConfigurationSection("doppelganger")) return false;
+        boolean old = config.contains("doppelganger.chance-percent");
+        boolean missing = !config.contains("doppelganger.fear-levels");
+        if (old) config.set("doppelganger.chance-percent",null);
+        if (missing) config.set("doppelganger.fear-levels",DEFAULT_LEVELS);
+        return old || missing;
+    }
+
+    static boolean selected(int fear, org.bukkit.configuration.ConfigurationSection config) {
+        return fear>=30 && fear<100 && config.getBoolean("doppelganger.enabled",true)
+                && config.getIntegerList("doppelganger.fear-levels").contains(fear);
     }
     record Gear(ItemStack main, ItemStack off, ItemStack head, ItemStack chest, ItemStack legs, ItemStack feet) {
         static Gear capture(Player p) {

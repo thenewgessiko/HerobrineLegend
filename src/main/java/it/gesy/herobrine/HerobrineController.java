@@ -55,6 +55,8 @@ public final class HerobrineController implements Listener {
     private Player target;
     private Location npcLocation;
     private Mode mode = Mode.NONE;
+    // A +5 award must never reclassify the encounter already on screen.
+    private boolean aggressiveStalking;
     private int modeTicks;
     private int modeDurationTicks;
     private int nextAttemptTicks;
@@ -163,6 +165,7 @@ public final class HerobrineController implements Listener {
         target = player;
         npcLocation = spawn;
         mode = Mode.STALKING;
+        aggressiveStalking = FearRoadmap.choose(horrorManager == null ? 0 : horrorManager.getFear(player),false,plugin.getConfig()).aggressive();
         forcedAttack = false;
         modeTicks = 0;
         modeDurationTicks = plugin.getConfig().getInt("herobrine.stalking.duration-seconds", 15) * 20;
@@ -220,10 +223,6 @@ public final class HerobrineController implements Listener {
             despawn();
             return;
         }
-        if (horrorManager != null && horrorManager.isHunting(target) && mode == Mode.STALKING) {
-            despawn();
-            return;
-        }
         updateViewers();
         modeTicks++;
         // Exactly one additional dark entity voice, 2 seconds after a stalking
@@ -277,8 +276,7 @@ public final class HerobrineController implements Listener {
             if (npcLocation.distanceSquared(target.getLocation()) <= 2.25
                     && stalkingContactCooldown == 0 && !isTargetLookingAtHerobrine()) {
                 stalkingContactCooldown = 60;
-                int fear = horrorManager == null ? 0 : horrorManager.getFear(target);
-                applyStalkingContactEffects(target, fear < 65);
+                applyStalkingContactEffects(target, !aggressiveStalking);
                 Location impact = target.getLocation();
                 spawnOriginalVanishParticles(target.getWorld(), impact);
                 playStalkingVanishLightning(target.getWorld(), impact);
@@ -290,10 +288,8 @@ public final class HerobrineController implements Listener {
             if (plugin.getConfig().getBoolean("herobrine.stalking.vanish-when-looked-at", true)
                     && npcLocation.distanceSquared(target.getLocation()) > 4.0
                     && isTargetLookingAtHerobrine()) {
-                int fear = horrorManager == null ? 0 : horrorManager.getFear(target);
                 eyeTriggeredVanish = true;
-                if (fear >= plugin.getConfig().getInt("herobrine.stalking.eye-jumpscare.min-fear", 65)
-                        && fear <= plugin.getConfig().getInt("herobrine.stalking.eye-jumpscare.max-fear", 99)
+                if (aggressiveStalking
                         && plugin.getConfig().getBoolean("herobrine.stalking.eye-jumpscare.enabled", true)) {
                     mode = Mode.STALKING_JUMPSCARE;
                     modeTicks = 0;
@@ -322,6 +318,7 @@ public final class HerobrineController implements Listener {
         if (mode == Mode.ATTACKING) {
             if (!forcedAttack && (horrorManager == null || !horrorManager.isHunting(target))) {
                 mode = Mode.STALKING;
+                aggressiveStalking = FearRoadmap.choose(horrorManager == null ? 0 : horrorManager.getFear(target),false,plugin.getConfig()).aggressive();
                 modeTicks = 0;
                 modeDurationTicks = randomBetween(100, 160);
                 return;
@@ -401,16 +398,28 @@ public final class HerobrineController implements Listener {
         }
         for (int offset = 0; offset < candidates.size(); offset++) {
             Player player = candidates.get((startIndex + offset) % candidates.size());
+            int initialFear = horrorManager.getFear(player);
+            boolean hunting = horrorManager.isHunting(player);
+            boolean scheduled = !hunting && MirrorReplay.selected(initialFear,plugin.getConfig());
+            if (scheduled && mirrorSkins.pending(player.getName())) continue;
+            FearRoadmap plan = FearRoadmap.choose(horrorManager.getFear(player),
+                    horrorManager.isHunting(player),plugin.getConfig());
+            if (plan.mirror() && mirrorSkins.pending(player.getName())) continue;
             Location spawn = findSpawnLocation(player);
             if (spawn == null) continue;
             lastSelectedTarget = player.getUniqueId();
-            if (horrorManager.isHunting(player)) {
+            if (plan.hunting()) {
                 startHuntingEncounter(player, spawn);
                 if (npc != null) huntingAppearanceInProgress = true;
             } else {
-                if (tryMirror(player,spawn)) return;
+                if (plan.mirror()) {
+                    if (tryMirror(player,spawn)) return;
+                    plugin.getLogger().warning("Doppelganger unavailable for " + player.getName()
+                            + " at Fear " + plan.start() + ". Check signed skins and connection. Using stalking.");
+                }
                 target = player;
                 mode = Mode.STALKING;
+                aggressiveStalking = plan.aggressive();
                 modeTicks = 0;
                 modeDurationTicks = plugin.getConfig().getInt("herobrine.stalking.duration-seconds", 15) * 20;
                 attackCooldownTicks = 0;
@@ -436,8 +445,7 @@ public final class HerobrineController implements Listener {
 
     private boolean tryMirror(Player player, Location spawn) {
         MirrorSkins.Pair pair = mirrorSkins.get(player.getName());
-        if (pair == null || !MirrorReplay.selected(horrorManager.getFear(player),
-                plugin.getConfig().getDouble("doppelganger.chance-percent",20),random.nextDouble()*100)) return false;
+        if (pair == null) return false;
         if (PacketEvents.getAPI().getPlayerManager().getChannel(player)==null) return false;
         // Prefer visible ground in front of the player at the same elevation.
         Location origin = player.getLocation();
