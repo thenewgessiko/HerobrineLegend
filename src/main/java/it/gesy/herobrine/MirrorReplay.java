@@ -14,11 +14,30 @@ import com.github.retrooper.packetevents.PacketEvents;
 import static io.github.retrooper.packetevents.util.SpigotConversionUtil.fromBukkitItemStack;
 
 final class MirrorReplay {
-    static final int DELAY=40, STOP=240, CORRUPT=300, REVEAL=320, END=360;
+    static final int STOP=240, CORRUPT=300, REVEAL=320, SNAP=360, END=400;
+    static final String DELAY_KEY="doppelganger.imitation-delay-seconds";
+    final int delayTicks;
+    static int readDelay(org.bukkit.configuration.ConfigurationSection config) {
+        double seconds=config.getDouble(DELAY_KEY,1.0);
+        if (!Double.isFinite(seconds)) return 20;
+        return (int)Math.clamp(Math.round(seconds*20),1,STOP-1);
+    }
+    float startPitch;
+    static float pitchAt(int tick,float start,float tracking) {
+        if (tick<CORRUPT || tick>=SNAP) return tracking;
+        if (tick>=REVEAL) return 35f;
+        float t=(tick-CORRUPT)/(float)(REVEAL-CORRUPT);
+        return start+(35f-start)*t*t*(3-2*t);
+    }
+    static boolean smokeAt(int tick) {
+        return tick>=REVEAL && tick<SNAP && (tick-REVEAL)%5==0;
+    }
     static final java.util.List<Integer> DEFAULT_LEVELS = java.util.List.of(40,75,90);
 
     static boolean migrate(org.bukkit.configuration.ConfigurationSection config) {
         if (!config.isConfigurationSection("doppelganger")) return false;
+        boolean missingDelay = !config.contains(DELAY_KEY);
+        if (missingDelay) config.set(DELAY_KEY,1);
         boolean old = config.contains("doppelganger.chance-percent");
         boolean missing = !config.contains("doppelganger.fear-levels");
         boolean missingUpload = !config.contains("doppelganger.upload-to-mineskin");
@@ -28,7 +47,7 @@ final class MirrorReplay {
         boolean missingAuto = config.isConfigurationSection("skin-corruption")
                 && !config.contains("skin-corruption.auto-detect");
         if (missingAuto) config.set("skin-corruption.auto-detect",true);
-        return old || missing || missingUpload || missingAuto;
+        return missingDelay || old || missing || missingUpload || missingAuto;
     }
 
     static boolean selected(int fear, org.bukkit.configuration.ConfigurationSection config) {
@@ -115,7 +134,8 @@ final class MirrorReplay {
         worn.apply(npc);
     }
 
-    MirrorReplay(Player p, Location spawn, MirrorSkins.Pair pair, boolean basicPackets, int skinIndex) {
+    MirrorReplay(Player p, Location spawn, MirrorSkins.Pair pair, boolean basicPackets, int skinIndex, int delayTicks) {
+        this.delayTicks = delayTicks;
         this.basicPackets = basicPackets;
         this.skinIndex = skinIndex;
         this.pair = pair;
@@ -128,10 +148,11 @@ final class MirrorReplay {
         frames.addLast(new Frame(p.getLocation(),p.isSneaking(),p.isSprinting(),swung,Gear.capture(p)));
         swung = false;
     }
-    static boolean replaying(int tick) { return tick >= DELAY && tick < STOP; }
+    static boolean recording(int tick,int delayTicks) { return tick < STOP-delayTicks; }
+    static boolean replaying(int tick,int delayTicks) { return tick >= delayTicks && tick < STOP; }
     Frame advance(int tick, Player p) {
-        if (tick < STOP-DELAY) capture(p);
-        return replaying(tick) ? frames.removeFirst() : null;
+        if (recording(tick,delayTicks)) capture(p);
+        return replaying(tick,delayTicks) ? frames.removeFirst() : null;
     }
     static void swing(NPC npc, Runnable modern) {
         if (PacketEvents.getAPI().getServerManager().getVersion().isNewerThanOrEquals(ServerVersion.V_26_3)) {

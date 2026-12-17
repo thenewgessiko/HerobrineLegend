@@ -252,6 +252,8 @@ soundscape:
 # A private alternative to a natural stalking encounter.
 doppelganger:
   enabled: true
+  # Movement replay delay, in seconds (0.05 to 11.95). Mirroring ends at 12s.
+  imitation-delay-seconds: 1
   # Optional diagnostic mode: omit extra metadata, equipment and arm animations.
   basic-packets: false
   # Exact Fear BEFORE the +5 for this appearance.
@@ -264,7 +266,8 @@ doppelganger:
 
 # Eye rectangles on the 8x8 front face. Coordinates start at 0, top left.
 skin-corruption:
-  # Detect one to three rows on standard faces. Explicit player settings take priority.
+  # Maximum 2x2 per eye. Keep the brow above two eye rows intact.
+  # Legacy three-row settings use only the bottom two rows.
   auto-detect: true
   # Fallback layout for ambiguous faces
   eye-width: 2

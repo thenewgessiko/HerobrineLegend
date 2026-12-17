@@ -35,9 +35,31 @@ public final class MirrorChecks {
         for (int server=767;server<=780;server++)
             for (int client=767;client<=780;client++)
                 if (server>=773 || client>=773) check(skinIndex(server,client)!=17);
-        int frames=0;
-        for(int tick=0;tick<END;tick++) if(replaying(tick)) check(tick==40+frames++);
-        check(frames==200 && STOP==240 && CORRUPT==300 && REVEAL==320 && END==360);
+        for(int delay=1;delay<STOP;delay++) {
+            var queue=new java.util.ArrayDeque<Integer>();
+            queue.add(0);
+            int frames=0;
+            for(int tick=1;tick<=END;tick++) {
+                if(recording(tick,delay)) queue.add(tick);
+                if(replaying(tick,delay)) {
+                    check(tick-queue.removeFirst()==delay);
+                    frames++;
+                }
+            }
+            check(queue.isEmpty() && frames==STOP-delay);
+        }
+        check(STOP==240 && CORRUPT==300 && REVEAL==320 && SNAP==360 && END==400);
+        int smoke=0;
+        for(int tick=0;tick<=END;tick++) {
+            if(smokeAt(tick)) {check(tick>=320 && tick<360); smoke++;}
+            for(float start:new float[]{-20,0,20}) {
+                float angle=pitchAt(tick,start,-12);
+                if(tick<300 || tick>=360) check(angle==-12);
+                else if(tick>=320) check(angle==35);
+                else check(angle>=start && angle<=35 && angle<=pitchAt(tick+1,start,-12));
+            }
+        }
+        check(smoke==8 && smokeAt(320) && !smokeAt(360));
         var config = new org.bukkit.configuration.file.YamlConfiguration();
         config.load(new java.io.File("src/main/resources/config.yml"));
         String uploadKey = "doppelganger.upload-to-mineskin";
@@ -45,12 +67,22 @@ public final class MirrorChecks {
         var existing = new org.bukkit.configuration.file.YamlConfiguration();
         existing.set("doppelganger.enabled",true);
         check(migrate(existing) && existing.getBoolean(uploadKey));
+        check(config.getInt(DELAY_KEY)==1 && readDelay(config)==20);
+        check(existing.getInt(DELAY_KEY)==1);
+        existing.set(DELAY_KEY,0.5);
+        check(readDelay(existing)==10 && !migrate(existing));
+        existing.set(DELAY_KEY,0);
+        check(readDelay(existing)==1);
+        existing.set(DELAY_KEY,12);
+        check(readDelay(existing)==239);
+        existing.set(DELAY_KEY,2);
         existing.set(uploadKey,false);
         existing.set("doppelganger.chance-percent",20);
         check(migrate(existing) && !existing.getBoolean(uploadKey) && !migrate(existing));
         for(int fear=0;fear<=100;fear++) {
             check(selected(fear,config)==(fear==40 || fear==75 || fear==90));
         }
+        check(readDelay(existing)==40);
         var old = new org.bukkit.configuration.file.YamlConfiguration();
         old.loadFromString("doppelganger:\n  chance-percent: 100\n  upload-to-mineskin: true\nskin-corruption:\n  eye-height: 1\n");
         check(migrate(old) && !migrate(old));
@@ -109,14 +141,14 @@ public final class MirrorChecks {
                     for (int x:new int[]{9,14}) sample.setRGB(x,8+y,0xffeeeeee);
                     for (int x:new int[]{10,13}) sample.setRGB(x,8+y,0xff071018);
                 }
-                check(layout.resolve(sample,"unknown").equals(new MirrorSkins.Eyes(2,rows,top,1)));
+                check(layout.resolve(sample,"unknown").equals(new MirrorSkins.Eyes(2,Math.min(rows,2),top+(rows==3?1:0),1)));
                 check(layout.resolve(sample,"alex").height()==1);
                 var eye=layout.resolve(sample,"unknown");
                 for(int y=0;y<16;y++) for(int x=32;x<64;x++) sample.setRGB(x,y,0);
                 sample.setRGB(40,8,0xff123456);
                 var flat=MirrorSkins.read(MirrorSkins.png(MirrorSkins.corrupt(sample,eye)));
                 for(int y=0;y<height;y++) for(int x=0;x<64;x++) {
-                    boolean white=y>=8+top && y<8+top+rows && java.util.Set.of(9,10,13,14).contains(x%32);
+                    boolean white=y>=8+top+(rows==3?1:0) && y<8+top+rows && java.util.Set.of(9,10,13,14).contains(x%32);
                     check(flat.getRGB(x,y)==(white?(x<32?-1:0):sample.getRGB(x,y)));
                 }
                 var manual=new MirrorSkins.Layout(standard,java.util.Map.of(),false);
@@ -124,7 +156,7 @@ public final class MirrorChecks {
             }
             var tall = MirrorSkins.read(MirrorSkins.png(MirrorSkins.corrupt(original,layout.forPlayer("tall"))));
             for(int x=0;x<64;x++) for(int y=0;y<height;y++) {
-                boolean eye = y>=11 && y<=13 && java.util.Set.of(9,10,13,14).contains(x%32);
+                boolean eye = y>=12 && y<=13 && java.util.Set.of(9,10,13,14).contains(x%32);
                 check(tall.getRGB(x,y)==(eye?(x<32?-1:0):0xff445566));
             }
             for (String name : new String[]{"Any","Alex","Other"}) {
@@ -138,7 +170,7 @@ public final class MirrorChecks {
             }
             }
             for (var invalid : java.util.List.of(new MirrorSkins.Eyes(2,2,7,1),new MirrorSkins.Eyes(4,2,4,1),
-                    new MirrorSkins.Eyes(1,0,2,1))) {
+                    new MirrorSkins.Eyes(3,2,3,1),new MirrorSkins.Eyes(2,4,3,1),new MirrorSkins.Eyes(1,0,2,1))) {
                 try { MirrorSkins.corrupt(original,invalid); throw new AssertionError(); }
                 catch (IllegalArgumentException expected) {}
             }

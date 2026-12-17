@@ -114,15 +114,22 @@ final class MirrorSkins {
         } finally { reader.dispose(); }
     }
     record Eyes(int width, int height, int row, int column) {
+        Eyes {
+            // Old three-row layouts include the brow. Keep only the lower two rows.
+            if (height==3 && row>=0 && row<=5) {
+                row++;
+                height=2;
+            }
+        }
         Eyes override(ConfigurationSection section) {
             if (section == null) return this;
             return new Eyes(section.getInt("eye-width",width), section.getInt("eye-height",height),
                     section.getInt("eye-row",row),section.getInt("eye-column",column));
         }
         void validate() {
-            if (width<1 || height<1 || column<0 || row<0 || width>4 || height>8
+            if (width<1 || height<1 || column<0 || row<0 || width>2 || height>2
                     || column>4-width || row>8-height)
-                throw new IllegalArgumentException("Eye rectangles must fit each half of the 8x8 face");
+                throw new IllegalArgumentException("Eyes must be at most 2x2 and fit each half of the 8x8 face");
         }
     }
 
@@ -186,7 +193,7 @@ final class MirrorSkins {
         return true;
     }
 
-    private static boolean tallEyes(BufferedImage image,int top) {
+    private static boolean hasBrowAboveEyes(BufferedImage image,int top) {
         // A dark two-pixel lid, then two shaded iris rows on both sides.
         for(int x : new int[]{9,14}) {
             int step=x==9?1:-1, y=8+top;
@@ -204,7 +211,7 @@ final class MirrorSkins {
 
     static Eyes detect(BufferedImage image, Eyes fallback) {
         if (fallback.width()!=2 || fallback.column()!=1) return fallback;
-        for(int top:new int[]{4,3}) if(tallEyes(image,top)) return new Eyes(2,3,top,1);
+        for(int top:new int[]{4,3}) if(hasBrowAboveEyes(image,top)) return new Eyes(2,2,top+1,1);
         // Heterochromia and shadows across the nose can defeat a symmetry score.
         if (whiteCorners(image,4)) {
             int top=whiteCorners(image,3)?3:4, bottom=4;
@@ -274,7 +281,7 @@ final class MirrorSkins {
         String start = "--"+boundary+"\r\nContent-Disposition: form-data; name=\"visibility\"\r\n\r\nunlisted\r\n--"
             +boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n";
         var builder = HttpRequest.newBuilder(URI.create("https://api.mineskin.org/v2/generate"))
-            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev5")
+            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev6")
             .header("Content-Type","multipart/form-data; boundary="+boundary);
         String key = System.getenv("MINESKIN_API_KEY");
         if (key != null && !key.isBlank()) builder.header("Authorization","Bearer "+key.trim());

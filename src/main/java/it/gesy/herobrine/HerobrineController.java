@@ -479,7 +479,7 @@ public final class HerobrineController implements Listener {
             npcLocation = spawn;
             plugin.getLogger().info("Doppelganger spawn: server=" + serverProtocol
                     + " client=" + clientProtocol + " skinIndex=" + skinIndex + " basic=" + basic + " eyesOnBase=true");
-            mirror = new MirrorReplay(player,spawn,pair,basic,skinIndex);
+            mirror = new MirrorReplay(player,spawn,pair,basic,skinIndex,MirrorReplay.readDelay(plugin.getConfig()));
             showMirror(false);
             horrorManager.onMirror(player);
             plugin.getLogger().info("Doppelganger active: "+player.getName());
@@ -558,7 +558,7 @@ public final class HerobrineController implements Listener {
         }
         int tick = ++modeTicks;
         if (tick >= MirrorReplay.END) {
-            target.spawnParticle(Particle.LARGE_SMOKE,npcLocation.clone().add(0,1,0),45,.32,.6,.32,.015);
+            emitVanishParticles(target::spawnParticle,npcLocation);
             despawn(false);
             return;
         }
@@ -595,6 +595,12 @@ public final class HerobrineController implements Listener {
             // Replace only the viewer's NPC, keeping the encounter clock, gaze and gear.
             clearMirrorProfile();
             showMirror(true);
+        }
+        if (MirrorReplay.smokeAt(tick)) {
+            target.spawnParticle(Particle.LARGE_SMOKE,npcLocation.clone().add(0,1,0),45,.32,.6,.32,.015);
+        }
+        if (tick == MirrorReplay.SNAP) {
+            emitVanishParticles(target::spawnParticle,npcLocation);
             target.playSound(npcLocation,Sound.ENTITY_WARDEN_AGITATED,1f,.60f);
         }
     }
@@ -691,7 +697,12 @@ public final class HerobrineController implements Listener {
         double horizontal = Math.hypot(targetEyes.getX() - eyes.getX(), targetEyes.getZ() - eyes.getZ());
         float pitch = (float) Math.toDegrees(Math.atan2(eyes.getY() - targetEyes.getY(), horizontal));
         float limit = mode==Mode.MIRROR ? 20f : 85f;
-        npcLocation.setPitch(Math.max(-limit, Math.min(limit, pitch)));
+        pitch = Math.max(-limit, Math.min(limit, pitch));
+        if (mode==Mode.MIRROR && mirror!=null) {
+            if (modeTicks==MirrorReplay.CORRUPT) mirror.startPitch=pitch;
+            pitch=MirrorReplay.pitchAt(modeTicks,mirror.startPitch,pitch);
+        }
+        npcLocation.setPitch(pitch);
         npc.updateRotation(npcLocation.getYaw(), npcLocation.getPitch());
     }
 
@@ -961,11 +972,21 @@ public final class HerobrineController implements Listener {
 
     private void spawnOriginalVanishParticles(World world, Location at) {
         // Soul/enchanted spectral burst, matching the original 1.8 particle family.
+        emitVanishParticles(world::spawnParticle,at);
+    }
+
+    @FunctionalInterface
+    private interface ParticleSink {
+        void emit(Particle type, Location at, int count, double dx, double dy, double dz, double speed);
+    }
+
+    // One recipe for world-visible Herobrine and private mirror encounters.
+    private static void emitVanishParticles(ParticleSink sink, Location at) {
         Location center = at.clone().add(0, 1, 0);
-        world.spawnParticle(Particle.SOUL, center, 42, .42, .75, .42, .045);
-        world.spawnParticle(Particle.SOUL_FIRE_FLAME, center, 28, .35, .7, .35, .025);
-        world.spawnParticle(Particle.END_ROD, center, 16, .3, .6, .3, .035);
-        world.spawnParticle(Particle.ENCHANT, center, 35, .5, .8, .5, .12);
+        sink.emit(Particle.SOUL, center, 42, .42, .75, .42, .045);
+        sink.emit(Particle.SOUL_FIRE_FLAME, center, 28, .35, .7, .35, .025);
+        sink.emit(Particle.END_ROD, center, 16, .3, .6, .3, .035);
+        sink.emit(Particle.ENCHANT, center, 35, .5, .8, .5, .12);
     }
 
     /** Sends native relative movement packets so the player model animates while running. */
