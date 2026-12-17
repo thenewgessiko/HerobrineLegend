@@ -252,6 +252,8 @@ soundscape:
 # A private alternative to a natural stalking encounter.
 doppelganger:
   enabled: true
+  # Optional diagnostic mode: omit extra metadata, equipment and arm animations.
+  basic-packets: false
   # Exact Fear BEFORE the +5 for this appearance.
   fear-levels: [40, 75, 90]
   # Place <nickname>.png in plugins/HerobrineLegend/skins/ then reload.

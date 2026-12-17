@@ -470,7 +470,13 @@ public final class HerobrineController implements Listener {
         forcedAttack = false;
         huntingAppearanceInProgress = false;
         try {
-            mirror = new MirrorReplay(player,pair);
+            int serverProtocol = PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion();
+            int clientProtocol = PacketEvents.getAPI().getPlayerManager().getClientVersion(player).getProtocolVersion();
+            boolean basic = plugin.getConfig().getBoolean("doppelganger.basic-packets",false);
+            int skinIndex = basic ? -1 : MirrorReplay.skinIndex(serverProtocol,clientProtocol);
+            plugin.getLogger().info("Doppelganger spawn: server=" + serverProtocol
+                    + " client=" + clientProtocol + " skinIndex=" + skinIndex + " basic=" + basic);
+            mirror = new MirrorReplay(player,pair,basic,skinIndex);
             showMirror(pair.normal(),false);
             horrorManager.onMirror(player);
             plugin.getLogger().info("Doppelganger active: "+player.getName());
@@ -499,9 +505,7 @@ public final class HerobrineController implements Listener {
         mirrorBoard = target.getScoreboard();
         hideNameFor(target);
         npc.spawn(channel);
-        mirror.flags = -1;
-        mirror.pose(npc,false,false);
-        mirror.worn.apply(npc,reveal);
+        mirror.spawned(npc,reveal);
         npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
     }
 
@@ -551,11 +555,11 @@ public final class HerobrineController implements Listener {
             npcLocation.setPitch(f.at().getPitch());
             npc.updateLocation(toPacketLocation(npcLocation));
             mirror.pose(npc,f.crouch(),f.sprint());
-            if (!mirror.worn.equals(f.gear())) {
+            if (!mirror.basicPackets && !mirror.worn.equals(f.gear())) {
                 mirror.worn = f.gear();
                 mirror.worn.apply(npc,false);
             }
-            if (f.swing()) MirrorReplay.swing(npc,this::swingMainArm);
+            if (!mirror.basicPackets && f.swing()) MirrorReplay.swing(npc,this::swingMainArm);
         }
         if (tick < MirrorReplay.STOP) return;
         mirror.pose(npc,false,false);

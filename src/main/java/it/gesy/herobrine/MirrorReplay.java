@@ -57,9 +57,42 @@ final class MirrorReplay {
     Location previous;
     Gear worn;
     boolean swung;
-    int flags = -1;
+    private int flags = 0;
+    private final int skinIndex;
+    final boolean basicPackets;
 
-    MirrorReplay(Player p, MirrorSkins.Pair pair) {
+    // The player model flags moved when mannequins were added in 1.21.9.
+    // 17 is absorption (float) on those versions, never send a byte there.
+    private static int layerSlot(int protocol) {
+        return switch (protocol) {
+            case 767,768,769,770,771,772 -> 17;
+            // Verified through Minecraft 26.3 (777): Avatar model flags = 16.
+            case 773,774,775,776,777 -> 16;
+            default -> -1;
+        };
+    }
+
+    static int skinIndex(int serverProtocol, int clientProtocol) {
+        int serverIndex = layerSlot(serverProtocol);
+        return serverIndex == layerSlot(clientProtocol) ? serverIndex : -1;
+    }
+
+    void spawned(NPC npc, boolean reveal) {
+        flags = 0;
+        if (basicPackets) return;
+        // A newly spawned player already stands still. Only set optional layers.
+        if (skinIndex >= 0) {
+            var layers = new WrapperPlayServerEntityMetadata(npc.getId(),java.util.List.of(
+                    new EntityData<>(skinIndex,EntityDataTypes.BYTE,(byte)127)));
+            for (Object channel : npc.getChannels())
+                PacketEvents.getAPI().getProtocolManager().sendPacket(channel,layers);
+        }
+        worn.apply(npc,reveal);
+    }
+
+    MirrorReplay(Player p, MirrorSkins.Pair pair, boolean basicPackets, int skinIndex) {
+        this.basicPackets = basicPackets;
+        this.skinIndex = skinIndex;
         this.pair = pair;
         previous = p.getLocation();
         capture(p);
@@ -85,12 +118,11 @@ final class MirrorReplay {
     }
     void pose(NPC npc, boolean crouch, boolean sprint) {
         int mask = (crouch?2:0) | (sprint?8:0);
-        if (flags == mask) return;
+        if (basicPackets || flags == mask) return;
         flags = mask;
         var packet = new WrapperPlayServerEntityMetadata(npc.getId(),java.util.List.of(
             new EntityData<>(0,EntityDataTypes.BYTE,(byte)mask),
-            new EntityData<>(6,EntityDataTypes.ENTITY_POSE,crouch?EntityPose.CROUCHING:EntityPose.STANDING),
-            new EntityData<>(17,EntityDataTypes.BYTE,(byte)127)));
+            new EntityData<>(6,EntityDataTypes.ENTITY_POSE,crouch?EntityPose.CROUCHING:EntityPose.STANDING)));
         for (Object channel : npc.getChannels()) PacketEvents.getAPI().getProtocolManager().sendPacket(channel,packet);
     }
 }

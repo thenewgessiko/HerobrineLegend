@@ -7,6 +7,19 @@ import static it.gesy.herobrine.MirrorReplay.*;
 public final class MirrorChecks {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
+        check(skinIndex(772,772)==17);
+        check(skinIndex(773,773)==16);
+        check(skinIndex(774,774)==16);
+        check(skinIndex(775,775)==16);
+        check(skinIndex(772,773)==-1 && skinIndex(774,772)==-1);
+        check(skinIndex(-1,-1)==-1 && skinIndex(778,778)==-1);
+        check(skinIndex(776,776)==16 && skinIndex(777,777)==16);
+        check(skinIndex(777,772)==-1 && skinIndex(772,777)==-1);
+        check(skinIndex(777,774)==16 && skinIndex(775,777)==16);
+        check(skinIndex(777,-1)==-1 && skinIndex(-1,777)==-1);
+        for (int server=767;server<=780;server++)
+            for (int client=767;client<=780;client++)
+                if (server>=773 || client>=773) check(skinIndex(server,client)!=17);
         int frames=0;
         for(int tick=0;tick<END;tick++) if(replaying(tick)) check(tick==40+frames++);
         check(frames==200 && STOP==240 && CORRUPT==300 && REVEAL==320 && END==360);
@@ -86,6 +99,6 @@ public final class MirrorChecks {
         } catch(IOException expected) { }
         check(MirrorSkins.parse("{\"skin\":{\"texture\":{\"data\":{\"value\":\"A\",\"signature\":\"B\"}}}}")
                 .equals(new MirrorSkins.Signed("A","B")));
-        System.out.println("PASS: fixed Fear levels, migration, two cycles, replay, timeline, PNGs, signed response parser");
+        System.out.println("PASS: metadata, fixed Fear levels, migration, two cycles, replay, timeline, PNGs, signed response parser");
     }
 }
