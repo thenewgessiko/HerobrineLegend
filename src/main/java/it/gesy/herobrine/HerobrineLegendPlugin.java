@@ -28,9 +28,37 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
 
     public HorrorManager getHorrorManager() { return horrorManager; }
 
+    private void installMirrorDefaults() {
+        var path = getDataFolder().toPath().resolve("config.yml");
+        try {
+            var current = new org.bukkit.configuration.file.YamlConfiguration();
+            current.load(path.toFile());
+            if (current.contains("doppelganger") && current.contains("skin-corruption")) return;
+            try (var stream = getResource("config.yml")) {
+                if (stream == null) return;
+                String bundled = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                int start = bundled.indexOf("# A private alternative");
+                int eyes = bundled.indexOf("# Eye rectangles");
+                if (start < 0 || eyes <= start) return;
+                String additions = "";
+                if (!current.contains("doppelganger")) additions += bundled.substring(start,eyes);
+                if (!current.contains("skin-corruption")) {
+                    int oldRow = current.getInt("doppelganger.eye-row",4);
+                    additions += bundled.substring(eyes).replace("eye-row: 4","eye-row: "+oldRow);
+                }
+                java.nio.file.Files.writeString(path, "\n"+additions,
+                        java.nio.file.StandardOpenOption.APPEND);
+                reloadConfig();
+            }
+        } catch (Exception ex) {
+            getLogger().warning("Could not add Doppelganger defaults: "+ex.getMessage());
+        }
+    }
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        installMirrorDefaults();
         if (getServer().getPluginManager().getPlugin("packetevents") == null) {
             getLogger().severe("PacketEvents not found. HerobrineLegend requires PacketEvents 2.14.0 or later.");
             getServer().getPluginManager().disablePlugin(this);
@@ -55,7 +83,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.4 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev1 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }

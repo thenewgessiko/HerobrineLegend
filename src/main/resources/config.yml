@@ -248,3 +248,22 @@ soundscape:
 
 # In Fear 30-100 ambient audio is played only on Herobrine appearances.
 # Every appearance is counted once for Fear (no extra Fear for its sound).
+
+# A private alternative to a natural stalking encounter.
+doppelganger:
+  enabled: true
+  chance-percent: 20
+  # Place <nickname>.png in plugins/HerobrineLegend/skins/ then reload.
+  # Allow sending original and white-eye PNGs to MineSkin for signing.
+  # Unlisted textures are not private. No files are sent by default.
+  upload-to-mineskin: false
+  # Optional environment variable MINESKIN_API_KEY. Never commit your token.
+
+# Eye rectangles on the 8x8 front face. Coordinates start at 0, top left.
+skin-corruption:
+  eye-width: 2
+  eye-height: 2
+  eye-row: 4
+  eye-column: 1 # Other eye is mirrored across the face
+  # Example: players: {Alex: {eye-height: 1, eye-row: 3}}
+  players: {}

@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Drives the client-side player NPC and the first stalking/attack behaviour. */
 public final class HerobrineController implements Listener {
-    private enum Mode { NONE, STALKING, STALKING_JUMPSCARE, ATTACK_WINDUP, ATTACKING }
+    private enum Mode { NONE, MIRROR, STALKING, STALKING_JUMPSCARE, ATTACK_WINDUP, ATTACKING }
 
     private static final AtomicInteger ENTITY_IDS = new AtomicInteger(1_500_000_000);
     private static final int ATTACK_DURATION_TICKS = 5 * 20;
@@ -48,6 +48,9 @@ public final class HerobrineController implements Listener {
     public void setHorrorManager(HorrorManager manager) { this.horrorManager = manager; }
     private final Random random = new Random();
     private BukkitTask task;
+    private final MirrorSkins mirrorSkins;
+    private MirrorReplay mirror;
+    private Scoreboard mirrorBoard;
     private NPC npc;
     private Player target;
     private Location npcLocation;
@@ -80,6 +83,7 @@ public final class HerobrineController implements Listener {
     public HerobrineController(HerobrineLegendPlugin plugin, EncounterState state) {
         this.plugin = plugin;
         this.state = state;
+        this.mirrorSkins = new MirrorSkins(plugin);
         this.midpointSoundscape = new Soundscape(plugin);
     }
 
@@ -89,6 +93,7 @@ public final class HerobrineController implements Listener {
     }
 
     public void shutdown() {
+        mirrorSkins.close();
         if (task != null) task.cancel();
         task = null;
         despawn();
@@ -108,6 +113,7 @@ public final class HerobrineController implements Listener {
 
     /** Re-applies settings after /herobrinelegend reload. */
     public void refreshConfiguration() {
+        mirrorSkins.reload(plugin);
         despawn();
         nextAttemptTicks = 0;
     }
@@ -116,7 +122,7 @@ public final class HerobrineController implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         if (npc == null) return;
         Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(event.getPlayer());
-        if (channel != null) npc.despawn(channel);
+        if (channel != null && mirror == null) npc.despawn(channel);
         if (target != null && target.getUniqueId().equals(event.getPlayer().getUniqueId())) {
             despawn();
             nextAttemptTicks = 20;
@@ -125,7 +131,7 @@ public final class HerobrineController implements Listener {
 
     /** Forces a five-second attack regardless of fear, but only while the altar is active. */
     public boolean forceAttack(Player player) {
-        if (!state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -149,7 +155,7 @@ public final class HerobrineController implements Listener {
 
     /** Forced visual encounter; requires an active altar and does not modify fear. */
     public boolean forceJumpscare(Player player) {
-        if (!state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -200,6 +206,12 @@ public final class HerobrineController implements Listener {
             huntingAppearanceInProgress = false;
             despawn();
             nextAttemptTicks = 20;
+            return;
+        }
+
+        if (mode == Mode.MIRROR) {
+            try { tickMirror(); }
+            catch (RuntimeException failure) { abortMirror(failure); }
             return;
         }
 
@@ -396,6 +408,7 @@ public final class HerobrineController implements Listener {
                 startHuntingEncounter(player, spawn);
                 if (npc != null) huntingAppearanceInProgress = true;
             } else {
+                if (tryMirror(player,spawn)) return;
                 target = player;
                 mode = Mode.STALKING;
                 modeTicks = 0;
@@ -412,6 +425,152 @@ public final class HerobrineController implements Listener {
             }
             if (npc != null) return;
         }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onMirrorSwing(org.bukkit.event.player.PlayerAnimationEvent event) {
+        if (mirror != null && target == event.getPlayer()
+                && event.getAnimationType() == org.bukkit.event.player.PlayerAnimationType.ARM_SWING)
+            mirror.swung = true;
+    }
+
+    private boolean tryMirror(Player player, Location spawn) {
+        MirrorSkins.Pair pair = mirrorSkins.get(player.getName());
+        if (pair == null || !MirrorReplay.selected(horrorManager.getFear(player),
+                plugin.getConfig().getDouble("doppelganger.chance-percent",20),random.nextDouble()*100)) return false;
+        if (PacketEvents.getAPI().getPlayerManager().getChannel(player)==null) return false;
+        // Prefer visible ground in front of the player at the same elevation.
+        Location origin = player.getLocation();
+        origin.setPitch(0);
+        Vector forward = origin.getDirection();
+        for (int distance=6; distance>=4; distance--) {
+            Location pos = origin.clone().add(forward.clone().multiply(distance));
+            pos.setY(origin.getBlockY());
+            if (!isSafe(pos) || !hasRoom(pos)) continue;
+            Vector sight = pos.clone().add(0,1.55,0).subtract(player.getEyeLocation()).toVector();
+            if (player.getWorld().rayTraceBlocks(player.getEyeLocation(),sight.clone().normalize(),sight.length(),
+                    org.bukkit.FluidCollisionMode.NEVER,true) != null) continue;
+            pos.setYaw(yawToward(pos,origin));
+            pos.setPitch(0);
+            spawn = pos;
+            break;
+        }
+        target = player;
+        npcLocation = spawn;
+        mode = Mode.MIRROR;
+        modeTicks = 0;
+        forcedAttack = false;
+        huntingAppearanceInProgress = false;
+        try {
+            mirror = new MirrorReplay(player,pair);
+            showMirror(pair.normal(),false);
+            horrorManager.onMirror(player);
+            plugin.getLogger().info("Doppelganger active: "+player.getName());
+        } catch (RuntimeException failure) {
+            abortMirror(failure);
+        }
+        return true;
+    }
+
+    private void abortMirror(RuntimeException failure) {
+        plugin.getLogger().log(java.util.logging.Level.WARNING,"Doppelganger cancelled",failure);
+        despawn(false);
+    }
+
+    private void showMirror(MirrorSkins.Signed texture, boolean reveal) {
+        UUID id = UUID.randomUUID();
+        String suffix = id.toString().substring(0,8);
+        npcProfileName = "HLm"+suffix;
+        npcTeamName = "hlm"+suffix;
+        UserProfile profile = new UserProfile(id,npcProfileName,
+                List.of(new TextureProperty("textures",texture.value(),texture.signature())));
+        npc = new NPC(profile,ENTITY_IDS.getAndIncrement(),GameMode.SURVIVAL,Component.empty(),null,null,null);
+        npc.setLocation(toPacketLocation(npcLocation));
+        Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(target);
+        if (channel==null) throw new IllegalStateException("Missing player channel");
+        mirrorBoard = target.getScoreboard();
+        hideNameFor(target);
+        npc.spawn(channel);
+        mirror.flags = -1;
+        mirror.pose(npc,false,false);
+        mirror.worn.apply(npc,reveal);
+        npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
+    }
+
+    private void clearMirrorProfile() {
+        if (npc != null) {
+            var remove = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove(npc.getProfile().getUUID());
+            for (Object channel : npc.getChannels())
+                PacketEvents.getAPI().getProtocolManager().sendPacket(channel,remove);
+            npc.despawnAll();
+        }
+        if (mirrorBoard != null && npcTeamName != null) {
+            Team team = mirrorBoard.getTeam(npcTeamName);
+            if (team != null) team.unregister();
+        }
+        mirrorBoard = null;
+        npcTeamName = null;
+        npcProfileName = null;
+    }
+
+    private void tickMirror() {
+        if (target.getGameMode()==org.bukkit.GameMode.SPECTATOR || target.getLocation().distanceSquared(npcLocation)>64*64) {
+            despawn(false);
+            return;
+        }
+        int tick = ++modeTicks;
+        if (tick >= MirrorReplay.END) {
+            target.spawnParticle(Particle.LARGE_SMOKE,npcLocation.clone().add(0,1,0),45,.32,.6,.32,.015);
+            despawn(false);
+            return;
+        }
+        MirrorReplay.Frame f = mirror.advance(tick,target);
+        if (f != null) {
+            Vector delta = f.at().toVector().subtract(mirror.previous.toVector());
+            mirror.previous = f.at();
+            // Ignore teleports. Sweep each step and slide along blocked axes.
+            if (delta.lengthSquared() <= 4) {
+                int steps = Math.max(1,(int)Math.ceil(delta.length()/.2));
+                delta.multiply(1.0/steps);
+                for (int i=0;i<steps;i++) {
+                    if (delta.getY()>0) shiftMirror(0,delta.getY(),0);
+                    shiftMirror(delta.getX(),0,0);
+                    shiftMirror(0,0,delta.getZ());
+                    if (delta.getY()<0) shiftMirror(0,delta.getY(),0);
+                }
+            }
+            npcLocation.setYaw(f.at().getYaw());
+            npcLocation.setPitch(f.at().getPitch());
+            npc.updateLocation(toPacketLocation(npcLocation));
+            mirror.pose(npc,f.crouch(),f.sprint());
+            if (!mirror.worn.equals(f.gear())) {
+                mirror.worn = f.gear();
+                mirror.worn.apply(npc,false);
+            }
+            if (f.swing()) MirrorReplay.swing(npc,this::swingMainArm);
+        }
+        if (tick < MirrorReplay.STOP) return;
+        mirror.pose(npc,false,false);
+        if (tick == MirrorReplay.CORRUPT) target.playSound(npcLocation,Sound.AMBIENT_CAVE,1f,.75f);
+        if (tick >= MirrorReplay.CORRUPT && tick < MirrorReplay.REVEAL) {
+            npcLocation.setYaw(yawToward(npcLocation,target.getLocation()));
+            npcLocation.setPitch(70f*(tick-MirrorReplay.CORRUPT)/20f);
+            npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
+        } else {
+            faceTarget();
+        }
+        if (tick == MirrorReplay.REVEAL) {
+            // Profile change is internal: neither reset the clock nor award Fear again.
+            clearMirrorProfile();
+            showMirror(mirror.pair.corrupted(),true);
+            target.playSound(npcLocation,Sound.ENTITY_WARDEN_AGITATED,1f,.60f);
+        }
+    }
+
+    private void shiftMirror(double x,double y,double z) {
+        if (x==0 && y==0 && z==0) return;
+        Location next = npcLocation.clone().add(x,y,z);
+        if (hasRoom(next)) npcLocation = next;
     }
 
     private Location findSpawnLocation(Player player) {
@@ -822,7 +981,10 @@ public final class HerobrineController implements Listener {
             }
         }
         huntingAppearanceInProgress = false;
-        if (npc != null && effects) playDespawnEffects();
+        if (mode == Mode.MIRROR) {
+            clearMirrorProfile();
+            mirror = null;
+        } else if (npc != null && effects) playDespawnEffects();
         if (npc != null) npc.despawnAll();
         removeNameTeams();
         jumpTicksRemaining = 0;
