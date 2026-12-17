@@ -7,6 +7,21 @@ import static it.gesy.herobrine.MirrorReplay.*;
 public final class MirrorChecks {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
+        var origin = new org.bukkit.Location(null,0,0,0);
+        for (int yaw=-180; yaw<180; yaw+=5) {
+            double radians = Math.toRadians(yaw);
+            var forward = new org.bukkit.util.Vector(-Math.sin(radians),0,Math.cos(radians));
+            var right = new org.bukkit.util.Vector(-forward.getZ(),0,forward.getX());
+            var plane = Plane.between(origin,origin.clone().add(forward.clone().multiply(6)));
+            check(plane.reflect(forward).dot(forward)<-0.99999);
+            check(plane.reflect(forward.clone().multiply(-1)).dot(forward)>0.99999);
+            check(plane.reflect(right).distance(right)<1e-6);
+            check(plane.reflect(new org.bukkit.util.Vector(0,0.42,0)).getY()==0.42);
+            check(Math.abs(Math.IEEEremainder(plane.reflectYaw(yaw)-yaw-180,360))<.001);
+            check(Math.abs(Math.IEEEremainder(plane.reflectYaw(yaw+35)-yaw-145,360))<.001);
+        }
+        check(!Plane.canMove(origin.clone().add(0,0,1.3),origin.clone().add(0,0,1.1),origin));
+        check(Plane.canMove(origin.clone().add(0,0,.7),origin.clone().add(0,0,.9),origin));
         check(skinIndex(772,772)==17);
         check(skinIndex(773,773)==16);
         check(skinIndex(774,774)==16);
@@ -63,12 +78,24 @@ public final class MirrorChecks {
         check(!selected(10,old) && selected(55,old) && !selected(40,old) && !selected(100,old));
         old.set("doppelganger.enabled",false);
         check(!selected(55,old));
+        var pair = new MirrorSkins.Pair(new MirrorSkins.Signed("normal","a"),new MirrorSkins.Signed("white","b"));
+        var owner = java.util.UUID.randomUUID();
+        check(pair.profileId(owner,true).equals(pair.profileId(owner,true)));
+        check(!pair.profileId(owner,false).equals(pair.profileId(owner,true)));
+        check(!pair.profileId(owner,true).equals(owner));
+        var single=MirrorSkins.Pair.layered(pair.normal());
+        check(single.profileId(owner,true).equals(single.profileId(owner,false)));
+        check(!single.profileId(owner,true).equals(single.profileId(java.util.UUID.randomUUID(),true)));
+        check(layerMask(true,false)==63 && layerMask(true,true)==127);
+        check(layerMask(false,false)==127 && layerMask(false,true)==127);
         var standard = MirrorSkins.Layout.load(config).forPlayer("Any");
         check(standard.equals(new MirrorSkins.Eyes(2,2,4,1)));
         config.set("doppelganger.eye-rows.Other",3);
         config.set("skin-corruption.players.Alex.eye-height",1);
         config.set("skin-corruption.players.Other.eye-width",1);
         config.set("skin-corruption.players.Other.eye-column",2);
+        config.set("skin-corruption.players.Tall.eye-height",3);
+        config.set("skin-corruption.players.Tall.eye-row",3);
         var layout = MirrorSkins.Layout.load(config);
         check(layout.forPlayer("ALEX").equals(new MirrorSkins.Eyes(2,1,4,1)));
         check(layout.forPlayer("other").equals(new MirrorSkins.Eyes(1,2,3,2)));
@@ -77,6 +104,36 @@ public final class MirrorChecks {
             BufferedImage src=new BufferedImage(64,height,BufferedImage.TYPE_INT_ARGB);
             for(int x=0;x<64;x++) for(int y=0;y<height;y++) src.setRGB(x,y,0xff445566);
             var original=MirrorSkins.read(MirrorSkins.png(src));
+            check(layout.resolve(original,"unknown").equals(standard));
+            for(int rows=1;rows<=3;rows++) for(int top : new int[]{3,4}) {
+                var sample=MirrorSkins.read(MirrorSkins.png(original));
+                for (int x=8;x<16;x++) sample.setRGB(x,10,0xff121212);
+                for (int y=top;y<top+rows;y++) {
+                    for (int x:new int[]{9,14}) sample.setRGB(x,8+y,0xffeeeeee);
+                    for (int x:new int[]{10,13}) sample.setRGB(x,8+y,0xff071018);
+                }
+                check(layout.resolve(sample,"unknown").equals(new MirrorSkins.Eyes(2,rows,top,1)));
+                check(layout.resolve(sample,"alex").height()==1);
+                var eye=layout.resolve(sample,"unknown");
+                for(int y=0;y<16;y++) for(int x=32;x<64;x++) sample.setRGB(x,y,0);
+                sample.setRGB(40,8,0xff123456);
+                var layered=MirrorSkins.read(MirrorSkins.png(MirrorSkins.layered(sample,eye)));
+                check(layered.getRGB(8,8)==0xff123456);
+                for(int y=0;y<height;y++) for(int x=0;x<64;x++) {
+                    if(y>=16) check(layered.getRGB(x,y)==sample.getRGB(x,y));
+                    else if(x>=32) {
+                        boolean white=y>=8+top && y<8+top+rows && (x==41||x==42||x==45||x==46);
+                        check(layered.getRGB(x,y)==(white?0xffffffff:0));
+                    } else if(x!=8 || y!=8) check(layered.getRGB(x,y)==sample.getRGB(x,y));
+                }
+                var manual=new MirrorSkins.Layout(standard,java.util.Map.of(),false);
+                check(manual.resolve(sample,"unknown").equals(standard));
+            }
+            var tall = MirrorSkins.read(MirrorSkins.png(MirrorSkins.corrupt(original,layout.forPlayer("tall"))));
+            for(int x=0;x<64;x++) for(int y=0;y<height;y++) {
+                boolean eye = y>=11 && y<=13 && java.util.Set.of(9,10,13,14).contains(x%32);
+                check(tall.getRGB(x,y)==(eye?(x<32?-1:0):0xff445566));
+            }
             for (String name : new String[]{"Any","Alex","Other"}) {
             var changed=MirrorSkins.read(MirrorSkins.png(MirrorSkins.corrupt(original,layout.forPlayer(name))));
             for(int x=0;x<64;x++) for(int y=0;y<height;y++) {
@@ -99,6 +156,6 @@ public final class MirrorChecks {
         } catch(IOException expected) { }
         check(MirrorSkins.parse("{\"skin\":{\"texture\":{\"data\":{\"value\":\"A\",\"signature\":\"B\"}}}}")
                 .equals(new MirrorSkins.Signed("A","B")));
-        System.out.println("PASS: metadata, fixed Fear levels, migration, two cycles, replay, timeline, PNGs, signed response parser");
+        System.out.println("PASS: 72 mirror headings, spacing, automatic eye heights, metadata, fixed Fear levels, migration, two cycles, replay, timeline, PNGs, signed response parser");
     }
 }

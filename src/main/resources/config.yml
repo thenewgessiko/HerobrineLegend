@@ -257,13 +257,16 @@ doppelganger:
   # Exact Fear BEFORE the +5 for this appearance.
   fear-levels: [40, 75, 90]
   # Place <nickname>.png in plugins/HerobrineLegend/skins/ then reload.
-  # Send original and white-eye PNGs to MineSkin for signing on cache misses.
+  # Sign one layered PNG via MineSkin on cache misses (two PNGs in compatibility mode).
   # Unlisted textures are not private. Set false to use cached signatures only.
   upload-to-mineskin: true
   # Optional environment variable MINESKIN_API_KEY. Never commit your token.
 
 # Eye rectangles on the 8x8 front face. Coordinates start at 0, top left.
 skin-corruption:
+  # Detect one to three rows on standard faces. Explicit player settings take priority.
+  auto-detect: true
+  # Fallback layout for ambiguous faces
   eye-width: 2
   eye-height: 2
   eye-row: 4

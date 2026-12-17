@@ -25,7 +25,10 @@ final class MirrorReplay {
         if (missingUpload) config.set("doppelganger.upload-to-mineskin",true);
         if (old) config.set("doppelganger.chance-percent",null);
         if (missing) config.set("doppelganger.fear-levels",DEFAULT_LEVELS);
-        return old || missing || missingUpload;
+        boolean missingAuto = config.isConfigurationSection("skin-corruption")
+                && !config.contains("skin-corruption.auto-detect");
+        if (missingAuto) config.set("skin-corruption.auto-detect",true);
+        return old || missing || missingUpload || missingAuto;
     }
 
     static boolean selected(int fear, org.bukkit.configuration.ConfigurationSection config) {
@@ -54,6 +57,29 @@ final class MirrorReplay {
     record Frame(Location at, boolean crouch, boolean sprint, boolean swing, Gear gear) {}
     final MirrorSkins.Pair pair;
     final ArrayDeque<Frame> frames = new ArrayDeque<>();
+    // A vertical mirror plane perpendicular to the initial line of sight.
+    // Keep the plane fixed, so turning or strafing doesn't rotate the movement axes.
+    record Plane(double nx, double nz, double yaw) {
+        static Plane between(Location player, Location copy) {
+            double x = copy.getX()-player.getX(), z = copy.getZ()-player.getZ();
+            double d = Math.hypot(x,z);
+            if (d < 1e-6) throw new IllegalArgumentException("Invalid mirror distance");
+            return new Plane(x/d,z/d,Math.toDegrees(Math.atan2(-x,z)));
+        }
+        org.bukkit.util.Vector reflect(org.bukkit.util.Vector step) {
+            double dot = step.getX()*nx + step.getZ()*nz;
+            return new org.bukkit.util.Vector(step.getX()-2*dot*nx,step.getY(),step.getZ()-2*dot*nz);
+        }
+        float reflectYaw(float angle) {
+            return (float)Math.IEEEremainder(2*yaw+180-angle,360);
+        }
+        static boolean canMove(Location from, Location to, Location player) {
+            double x = player.getX(), z = player.getZ();
+            double gap = Math.hypot(to.getX()-x,to.getZ()-z);
+            return gap >= 1.2 || gap >= Math.hypot(from.getX()-x,from.getZ()-z);
+        }
+    }
+    final Plane plane;
     Location previous;
     Gear worn;
     boolean swung;
@@ -80,21 +106,29 @@ final class MirrorReplay {
     void spawned(NPC npc, boolean reveal) {
         flags = 0;
         if (basicPackets) return;
-        // A newly spawned player already stands still. Only set optional layers.
+        updateAppearance(npc,reveal);
+    }
+
+    static byte layerMask(boolean layered, boolean reveal) {
+        return (byte)(layered && !reveal ? 0x3f : 0x7f);
+    }
+
+    void updateAppearance(NPC npc, boolean reveal) {
         if (skinIndex >= 0) {
             var layers = new WrapperPlayServerEntityMetadata(npc.getId(),java.util.List.of(
-                    new EntityData<>(skinIndex,EntityDataTypes.BYTE,(byte)127)));
+                    new EntityData<>(skinIndex,EntityDataTypes.BYTE,layerMask(pair.layered(),reveal))));
             for (Object channel : npc.getChannels())
                 PacketEvents.getAPI().getProtocolManager().sendPacket(channel,layers);
         }
         worn.apply(npc,reveal);
     }
 
-    MirrorReplay(Player p, MirrorSkins.Pair pair, boolean basicPackets, int skinIndex) {
+    MirrorReplay(Player p, Location spawn, MirrorSkins.Pair pair, boolean basicPackets, int skinIndex) {
         this.basicPackets = basicPackets;
         this.skinIndex = skinIndex;
         this.pair = pair;
         previous = p.getLocation();
+        plane = Plane.between(previous,spawn);
         capture(p);
         worn = frames.getFirst().gear();
     }

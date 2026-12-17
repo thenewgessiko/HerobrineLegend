@@ -21,7 +21,16 @@ final class MirrorSkins {
             if (value.isBlank() || signature.isBlank()) throw new IllegalArgumentException("Empty texture");
         }
     }
-    record Pair(Signed normal, Signed corrupted) {}
+    record Pair(Signed normal, Signed corrupted, boolean layered) {
+        Pair(Signed normal, Signed corrupted) { this(normal,corrupted,false); }
+        static Pair layered(Signed texture) { return new Pair(texture,texture,true); }
+        UUID profileId(UUID owner, boolean reveal) {
+            if (layered) reveal=false;
+            String texture = (reveal ? corrupted : normal).value();
+            String key = "HerobrineLegend/mirror/" + owner + "/" + reveal + "/" + texture;
+            return UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
     private final Map<String,Pair> ready = new ConcurrentHashMap<>();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "HerobrineLegend-skins");
@@ -56,6 +65,10 @@ final class MirrorSkins {
         if (!config.getBoolean("doppelganger.enabled", true)) return;
         boolean upload = config.getBoolean("doppelganger.upload-to-mineskin", true);
         Layout layout = Layout.load(config);
+        int protocol = com.github.retrooper.packetevents.PacketEvents.getAPI()
+                .getServerManager().getVersion().getProtocolVersion();
+        boolean layers = !config.getBoolean("doppelganger.basic-packets",false)
+                && MirrorReplay.skinIndex(protocol,protocol)>=0;
         loading = null;
         job = worker.submit(() -> {
             try {
@@ -79,13 +92,24 @@ final class MirrorSkins {
                             if (Files.size(file) > 1024*1024) throw new IOException("PNG too large");
                             BufferedImage original = read(Files.readAllBytes(file));
                             byte[] normal = png(original);
-                            byte[] dark = png(corrupt(original, layout.forPlayer(name)));
+                            Eyes eyes = layout.resolve(original,name);
+                            byte[] dark = png(corrupt(original, eyes));
                             Files.write(folder.resolve("corrupted").resolve(filename), dark);
-                            Signed a = sign(normal, upload);
-                            Signed b = sign(dark, upload);
+                            Pair textures;
+                            if (layers) {
+                                try {
+                                    textures = Pair.layered(sign(png(layered(original,eyes)), upload));
+                                } catch (IOException failure) {
+                                    log.warning("Eye layer unavailable for "+name+": "+failure.getMessage()
+                                            +". Checking cached profiles.");
+                                    textures = new Pair(sign(normal,false),sign(dark,false));
+                                }
+                            } else {
+                                textures = new Pair(sign(normal,upload),sign(dark,upload));
+                            }
                             if (generation != version) return;
-                            ready.put(name, new Pair(a,b));
-                            log.info("Doppelganger ready: " + name);
+                            ready.put(name, textures);
+                            log.info("Doppelganger ready: " + name + " eyes=" + eyes.width()+"x"+eyes.height()+" row="+eyes.row()+" layered="+textures.layered());
                         } catch (InterruptedException stopped) { return; }
                         catch (Exception e) { log.warning("Doppelganger skipped " + filename + ": " + e.getMessage()); }
                         finally { queue.remove(name); }
@@ -118,7 +142,12 @@ final class MirrorSkins {
         }
     }
 
-    record Layout(Eyes defaults, Map<String,Eyes> players) {
+    record Layout(Eyes defaults, Map<String,Eyes> players, boolean automatic) {
+        Eyes resolve(BufferedImage image, String name) {
+            Eyes fallback = forPlayer(name);
+            if (!automatic || players.containsKey(name.toLowerCase(Locale.ROOT))) return fallback;
+            return detect(image,fallback);
+        }
         Eyes forPlayer(String name) { return players.getOrDefault(name.toLowerCase(Locale.ROOT), defaults); }
         static Layout load(ConfigurationSection config) {
             Eyes base = new Eyes(2,2,config.getInt("doppelganger.eye-row",4),1)
@@ -134,8 +163,115 @@ final class MirrorSkins {
                 String name = key.toLowerCase(Locale.ROOT);
                 settings.put(name,settings.getOrDefault(name,base).override(players.getConfigurationSection(key)));
             }
-            return new Layout(base, Map.copyOf(settings));
+            return new Layout(base, Map.copyOf(settings),config.getBoolean("skin-corruption.auto-detect",true));
         }
+    }
+
+    // On a standard 8x8 face, eyes are two mirrored two-pixel bands.
+    // Compare both bands to the bridge of the nose, rejecting continuous hair
+    // and isolated marks. Return the configured rectangle if evidence is weak.
+    private static double distance(int a, int b) {
+        int r=((a>>16)&255)-((b>>16)&255), g=((a>>8)&255)-((b>>8)&255), b0=(a&255)-(b&255);
+        return Math.sqrt(.30*r*r+.55*g*g+.15*b0*b0);
+    }
+    private static double eyeScore(BufferedImage image, int row) {
+        int[] c = new int[8];
+        for (int x=0;x<8;x++) c[x]=image.getRGB(8+x,8+row);
+        double bridge = distance(c[3],c[4]);
+        if (bridge>65) return 0;
+        double left = Math.min(distance(c[1],c[3]),distance(c[2],c[3]));
+        double right = Math.min(distance(c[5],c[4]),distance(c[6],c[4]));
+        double contrast = Math.min(left,right);
+        if (contrast<23) return 0;
+        double texture = Math.min(distance(c[1],c[2]),distance(c[5],c[6]));
+        double symmetry = (distance(c[1],c[6])+distance(c[2],c[5]))/2;
+        boolean continuous = distance(c[0],c[1])<18 && distance(c[7],c[6])<18;
+        if (texture<18 && continuous) return 0;
+        return Math.min(contrast,85) + Math.min(texture,85) - .3*symmetry - .25*bridge;
+    }
+
+    private static double light(int rgb) {
+        return .30*((rgb>>16)&255)+.55*((rgb>>8)&255)+.15*(rgb&255);
+    }
+
+    private static boolean whiteCorners(BufferedImage image,int row) {
+        for(int x : new int[]{9,14}) {
+            int outer=image.getRGB(x,row+8), inner=image.getRGB(x==9?10:13,row+8);
+            if (distance(outer,0xffffff)>32 || distance(outer,inner)<28) return false;
+        }
+        return true;
+    }
+
+    private static boolean tallEyes(BufferedImage image,int top) {
+        // A dark two-pixel lid, then two shaded iris rows on both sides.
+        for(int x : new int[]{9,14}) {
+            int step=x==9?1:-1, y=8+top;
+            int lid=image.getRGB(x,y);
+            if(distance(lid,image.getRGB(x+step,y))>18
+                    || light(image.getRGB(x+2*step,y))-light(lid)<36) return false;
+            for(int j=1;j<=2;j++) {
+                int outer=image.getRGB(x,y+j);
+                if (light(outer)-light(image.getRGB(x+step,y+j))<16
+                        || light(outer)-light(image.getRGB(x,y+j-1))<15) return false;
+            }
+        }
+        return true;
+    }
+
+    static Eyes detect(BufferedImage image, Eyes fallback) {
+        if (fallback.width()!=2 || fallback.column()!=1) return fallback;
+        for(int top:new int[]{4,3}) if(tallEyes(image,top)) return new Eyes(2,3,top,1);
+        // Heterochromia and shadows across the nose can defeat a symmetry score.
+        if (whiteCorners(image,4)) {
+            int top=whiteCorners(image,3)?3:4, bottom=4;
+            while(bottom<6 && whiteCorners(image,bottom+1)) bottom++;
+            if(bottom-top<3) return new Eyes(2,bottom-top+1,top,1);
+        }
+        if(light(image.getRGB(9,12))<20 && light(image.getRGB(14,12))<20
+                && light(image.getRGB(10,12))>55 && light(image.getRGB(13,12))>55
+                && distance(image.getRGB(10,12),image.getRGB(11,12))<18
+                && distance(image.getRGB(13,12),image.getRGB(12,12))<18)
+            return new Eyes(2,1,4,1);
+        double[] scores = new double[8];
+        int center=4;
+        for(int y=2;y<=6;y++) scores[y]=eyeScore(image,y);
+        for(int y=3;y<=5;y++)
+            if(scores[y]-12*Math.abs(y-4)>scores[center]-12*Math.abs(center-4)) center=y;
+        if (scores[center]<45) return fallback;
+        int first=center, last=center;
+        while (last-first<2) {
+            double up=scores[first-1], down=scores[last+1];
+            if (Math.max(up,down)<30) break;
+            if (up>=down) first--; else last++;
+        }
+        // Four or more contiguous strong rows usually mean a mask or hairstyle.
+        if (scores[first-1]>=30 || scores[last+1]>=30) return fallback;
+        return new Eyes(2,last-first+1,first,1);
+    }
+
+    // Bake the visible head into the base once. Reserve the hat bit for the eyes.
+    static BufferedImage layered(BufferedImage source, Eyes eyes) {
+        eyes.validate();
+        int h=source.getHeight();
+        BufferedImage out=new BufferedImage(64,h,BufferedImage.TYPE_INT_ARGB);
+        out.setRGB(0,0,64,h,source.getRGB(0,0,64,h,null,0,64),0,64);
+        boolean legacyOpaque=h==32;
+        for(int y=0;y<16 && legacyOpaque;y++) for(int x=32;x<64;x++)
+            if((source.getRGB(x,y)>>>24)<128) legacyOpaque=false;
+        var g=out.createGraphics();
+        try {
+            if(!legacyOpaque) {
+                g.drawImage(source,0,8,32,16,32,8,64,16,null);
+                g.drawImage(source,8,0,24,8,40,0,56,8,null);
+            }
+            g.setComposite(java.awt.AlphaComposite.Clear);
+            g.fillRect(32,0,32,16);
+            g.setComposite(java.awt.AlphaComposite.Src);
+            g.setColor(java.awt.Color.WHITE);
+            for(int x:new int[]{40+eyes.column(),48-eyes.column()-eyes.width()})
+                g.fillRect(x,8+eyes.row(),eyes.width(),eyes.height());
+        } finally { g.dispose(); }
+        return out;
     }
 
     static BufferedImage corrupt(BufferedImage source, Eyes eyes) {
@@ -179,7 +315,7 @@ final class MirrorSkins {
         String start = "--"+boundary+"\r\nContent-Disposition: form-data; name=\"visibility\"\r\n\r\nunlisted\r\n--"
             +boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n";
         var builder = HttpRequest.newBuilder(URI.create("https://api.mineskin.org/v2/generate"))
-            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev4")
+            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev5")
             .header("Content-Type","multipart/form-data; boundary="+boundary);
         String key = System.getenv("MINESKIN_API_KEY");
         if (key != null && !key.isBlank()) builder.header("Authorization","Bearer "+key.trim());
