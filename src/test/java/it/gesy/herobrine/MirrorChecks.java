@@ -12,6 +12,14 @@ public final class MirrorChecks {
         check(frames==200 && STOP==240 && CORRUPT==300 && REVEAL==320 && END==360);
         var config = new org.bukkit.configuration.file.YamlConfiguration();
         config.load(new java.io.File("src/main/resources/config.yml"));
+        String uploadKey = "doppelganger.upload-to-mineskin";
+        check(config.getBoolean(uploadKey) && !migrate(config));
+        var existing = new org.bukkit.configuration.file.YamlConfiguration();
+        existing.set("doppelganger.enabled",true);
+        check(migrate(existing) && existing.getBoolean(uploadKey));
+        existing.set(uploadKey,false);
+        existing.set("doppelganger.chance-percent",20);
+        check(migrate(existing) && !existing.getBoolean(uploadKey) && !migrate(existing));
         for(int fear=0;fear<=100;fear++) {
             check(selected(fear,config)==(fear==40 || fear==75 || fear==90));
         }

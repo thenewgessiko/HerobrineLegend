@@ -54,7 +54,7 @@ final class MirrorSkins {
         loading = Set.of();
         var config = plugin.getConfig();
         if (!config.getBoolean("doppelganger.enabled", true)) return;
-        boolean upload = config.getBoolean("doppelganger.upload-to-mineskin", false);
+        boolean upload = config.getBoolean("doppelganger.upload-to-mineskin", true);
         Layout layout = Layout.load(config);
         loading = null;
         job = worker.submit(() -> {
@@ -172,14 +172,14 @@ final class MirrorSkins {
             try { return parse(Files.readString(path)); }
             catch (RuntimeException invalid) { log.warning("Invalid cached texture: " + hash); }
         }
-        if (!upload) throw new IOException("No cached pair. MineSkin upload disabled.");
+        if (!upload) throw new IOException("No cached pair. Set doppelganger.upload-to-mineskin to true and reload to sign PNGs using MineSkin.");
         long wait = nextRequest - System.currentTimeMillis();
         if (wait > 0) Thread.sleep(wait);
         String boundary = "hl" + UUID.randomUUID();
         String start = "--"+boundary+"\r\nContent-Disposition: form-data; name=\"visibility\"\r\n\r\nunlisted\r\n--"
             +boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n";
         var builder = HttpRequest.newBuilder(URI.create("https://api.mineskin.org/v2/generate"))
-            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev2")
+            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev3")
             .header("Content-Type","multipart/form-data; boundary="+boundary);
         String key = System.getenv("MINESKIN_API_KEY");
         if (key != null && !key.isBlank()) builder.header("Authorization","Bearer "+key.trim());

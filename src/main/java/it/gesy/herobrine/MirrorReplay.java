@@ -21,9 +21,11 @@ final class MirrorReplay {
         if (!config.isConfigurationSection("doppelganger")) return false;
         boolean old = config.contains("doppelganger.chance-percent");
         boolean missing = !config.contains("doppelganger.fear-levels");
+        boolean missingUpload = !config.contains("doppelganger.upload-to-mineskin");
+        if (missingUpload) config.set("doppelganger.upload-to-mineskin",true);
         if (old) config.set("doppelganger.chance-percent",null);
         if (missing) config.set("doppelganger.fear-levels",DEFAULT_LEVELS);
-        return old || missing;
+        return old || missing || missingUpload;
     }
 
     static boolean selected(int fear, org.bukkit.configuration.ConfigurationSection config) {
