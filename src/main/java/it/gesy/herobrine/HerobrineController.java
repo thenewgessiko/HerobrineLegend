@@ -1,9 +1,6 @@
 package it.gesy.herobrine;
 
 import com.github.retrooper.packetevents.PacketEvents;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove;
-import com.github.retrooper.packetevents.protocol.npc.NPC;
-import com.github.retrooper.packetevents.protocol.player.GameMode;
 import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemSwingAnimation;
 import com.github.retrooper.packetevents.protocol.player.TextureProperty;
@@ -26,7 +23,6 @@ import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import org.bukkit.scoreboard.Team;
 import org.bukkit.scoreboard.Scoreboard;
-import net.kyori.adventure.text.Component;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -52,7 +48,8 @@ public final class HerobrineController implements Listener {
     private final MirrorSkins mirrorSkins;
     private MirrorReplay mirror;
     private Scoreboard mirrorBoard;
-    private NPC npc;
+    private PacketAvatar npc;
+    private boolean mirrorMannequin;
     private Player target;
     private Location npcLocation;
     private Mode mode = Mode.NONE;
@@ -466,7 +463,8 @@ public final class HerobrineController implements Listener {
         }
         try {
             int serverProtocol = PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion();
-            int clientProtocol = PacketEvents.getAPI().getPlayerManager().getClientVersion(player).getProtocolVersion();
+            var clientVersion = PacketEvents.getAPI().getPlayerManager().getClientVersion(player);
+            int clientProtocol = clientVersion==null ? -1 : clientVersion.getProtocolVersion();
             boolean basic = plugin.getConfig().getBoolean("doppelganger.basic-packets",false);
             int skinIndex = basic ? -1 : MirrorReplay.skinIndex(serverProtocol,clientProtocol);
             mode = Mode.MIRROR;
@@ -497,20 +495,15 @@ public final class HerobrineController implements Listener {
         if (channel==null) throw new IllegalStateException("Missing player channel");
         MirrorSkins.Signed texture = mirror.pair.texture(reveal);
         createNpc(npcLocation, texture.value(), texture.signature());
-        mirrorBoard = target.getScoreboard();
-        // Install the hidden team before either private spawn.
-        spawnHidden(target,channel);
+        mirrorMannequin=spawnHidden(target,channel);
+        if (!mirrorMannequin) mirrorBoard=target.getScoreboard();
         mirror.spawned(npc);
         npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
     }
 
     private void clearMirrorProfile() {
-        if (npc != null) {
-            var remove = new WrapperPlayServerPlayerInfoRemove(npc.getProfile().getUUID());
-            for (Object channel : npc.getChannels())
-                PacketEvents.getAPI().getProtocolManager().sendPacket(channel,remove);
-            npc.despawnAll();
-        }
+        if (npc != null) npc.despawnAll();
+        mirrorMannequin=false;
         npc = null;
         clearMirrorTeam();
         npcTeamName = null;
@@ -537,7 +530,7 @@ public final class HerobrineController implements Listener {
             despawn(false);
             return;
         }
-        if (target.getScoreboard()!=mirrorBoard) {
+        if (!mirrorMannequin && target.getScoreboard()!=mirrorBoard) {
             clearMirrorTeam();
             mirrorBoard=target.getScoreboard();
             hideNameFor(target);
@@ -572,9 +565,14 @@ public final class HerobrineController implements Listener {
         if (tick == MirrorReplay.CORRUPT) target.playSound(npcLocation,Sound.AMBIENT_CAVE,1f,.75f);
         faceTarget();
         if (tick == MirrorReplay.REVEAL) {
-            // Replace only the viewer's NPC, keeping the encounter clock, gaze and gear.
-            clearMirrorProfile();
-            showMirror(true);
+            if (mirrorMannequin) {
+                var dark=mirror.pair.corrupted();
+                // Only the texture profile changes. Entity UUID, ID, equipment and gaze stay intact.
+                npc.reveal(freshProfile(dark.value(),dark.signature()));
+            } else {
+                clearMirrorProfile();
+                showMirror(true);
+            }
         }
         if (MirrorReplay.smokeAt(tick)) {
             target.spawnParticle(Particle.LARGE_SMOKE,npcLocation.clone().add(0,1,0),45,.32,.6,.32,.015);
@@ -639,7 +637,7 @@ public final class HerobrineController implements Listener {
         UserProfile profile = freshProfile(texture,signature);
         npcProfileName = profile.getName();
         npcTeamName = npcProfileName.toLowerCase(java.util.Locale.ROOT);
-        npc = new NPC(profile, ENTITY_IDS.getAndIncrement(), GameMode.SURVIVAL, Component.empty(), null, null, null);
+        npc = new PacketAvatar(profile, ENTITY_IDS.getAndIncrement());
         npc.setLocation(toPacketLocation(location));
     }
 
@@ -658,9 +656,24 @@ public final class HerobrineController implements Listener {
         }
     }
 
-    private void spawnHidden(Player viewer, Object channel) {
+    private boolean spawnHidden(Player viewer, Object channel) {
+        int server=PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion();
+        var version=PacketEvents.getAPI().getPlayerManager().getClientVersion(viewer);
+        int client=version==null ? -1 : version.getProtocolVersion();
+        boolean enabled=plugin.getConfig().getBoolean(PacketAvatar.ENABLED,true)
+                && (mirror==null || !mirror.basicPackets);
+        if (PacketAvatar.supported(enabled,server,client)) {
+            try {
+                npc.spawnMannequin(channel);
+                plugin.getLogger().info("Virtual MANNEQUIN "+mode+" for "+viewer.getName());
+                return true;
+            } catch (RuntimeException failure) {
+                plugin.getLogger().log(java.util.logging.Level.WARNING,"Using player NPC after mannequin failure",failure);
+            }
+        }
         hideNameFor(viewer);
         npc.spawn(channel);
+        return false;
     }
 
     private void hideNameFor(Player viewer) {
@@ -776,7 +789,7 @@ public final class HerobrineController implements Listener {
 
         if (distance <= 2.0 && hasClearAttackPath() && attackCooldownTicks-- <= 0) {
             attackCooldownTicks = Math.max(1, (int) Math.round(plugin.getConfig().getInt("combat.attack.cooldown-ticks", 20)));
-            swingMainArm();
+            MirrorReplay.swing(npc,this::swingMainArm);
             double damage = Math.max(0.0, plugin.getConfig().getDouble("combat.attack.damage", 4.0));
             target.damage(damage);
             Vector knockback = target.getLocation().toVector().subtract(npcLocation.toVector());

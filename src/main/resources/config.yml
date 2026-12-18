@@ -6,6 +6,8 @@ config-version: 9
 
 engine:
   type: PACKETEVENTS
+  # Packet-only mannequins on matching 26.2/26.3 clients and servers. False restores player NPCs.
+  virtual-mannequins: true
   skins:
     herobrine:
       chance: 100

@@ -33,7 +33,12 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         try {
             var current = new org.bukkit.configuration.file.YamlConfiguration();
             current.load(path.toFile());
-            if (MirrorReplay.migrate(current)) {
+            boolean changed=MirrorReplay.migrate(current);
+            if (!current.contains(PacketAvatar.ENABLED)) {
+                current.set(PacketAvatar.ENABLED,true);
+                changed=true;
+            }
+            if (changed) {
                 current.save(path.toFile());
                 reloadConfig();
             }
@@ -87,7 +92,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.5-dev8 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev9 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }
