@@ -151,7 +151,7 @@ public final class HerobrineController implements Listener {
 
     /** Forces a five-second attack regardless of fear, but only while the altar is active. */
     public boolean forceAttack(Player player) {
-        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || plugin.dreaming(player) || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -175,7 +175,7 @@ public final class HerobrineController implements Listener {
 
     /** Forced visual encounter; requires an active altar and does not modify fear. */
     public boolean forceJumpscare(Player player) {
-        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || plugin.dreaming(player) || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -396,7 +396,7 @@ public final class HerobrineController implements Listener {
         if (anchor == null || anchor.getWorld() == null || horrorManager == null) return;
         List<Player> candidates = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (!player.getWorld().equals(anchor.getWorld()) || player.isDead()
+            if (plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || horrorManager.getFear(player) < plugin.getConfig().getInt("herobrine.stalking.min-fear-to-appear", 30)) continue;
             candidates.add(player);
@@ -422,7 +422,7 @@ public final class HerobrineController implements Listener {
         if (anchor == null || anchor.getWorld() == null || horrorManager == null) return;
         List<Player> candidates = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (!player.getWorld().equals(anchor.getWorld()) || player.isDead()
+            if (plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || horrorManager.getFear(player) < plugin.getConfig().getInt("herobrine.stalking.min-fear-to-appear", 30)) continue;
             candidates.add(player);
@@ -517,7 +517,7 @@ public final class HerobrineController implements Listener {
     private final ImpostorGear impostorGear;
     private final SkinRotation rotations=new SkinRotation();
 
-    private boolean supportsImpostor(Player p) {
+    boolean supportsImpostor(Player p) {
         var client=PacketEvents.getAPI().getPlayerManager().getClientVersion(p);
         return client!=null && PacketAvatar.supported(plugin.getConfig().getBoolean(PacketAvatar.ENABLED,true),
                 PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion(),client.getProtocolVersion());
@@ -586,7 +586,7 @@ public final class HerobrineController implements Listener {
         for(Player viewer:Bukkit.getOnlinePlayers()){
             Object channel=manager.getChannel(viewer);
             if(channel==null) continue;
-            boolean visible=viewer.getWorld()==npcLocation.getWorld()
+            boolean visible=!plugin.dreaming(viewer) && viewer.getWorld()==npcLocation.getWorld()
                     && Impostor.visible(impostor.name,viewer.getName(),viewer.getLocation().distanceSquared(npcLocation),impostor.radius)
                     && supportsImpostor(viewer);
             if(!visible){
@@ -951,7 +951,7 @@ public final class HerobrineController implements Listener {
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(viewer);
             if (channel == null) continue;
-            if (viewer.getWorld().equals(npcLocation.getWorld())) {
+            if (!plugin.dreaming(viewer) && viewer.getWorld().equals(npcLocation.getWorld())) {
                 if (!npc.hasSpawned(channel)) {
                     spawnHidden(viewer,channel);
                 }
@@ -1397,7 +1397,7 @@ public final class HerobrineController implements Listener {
         World world = npcLocation.getWorld();
         Location at = npcLocation.clone();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            if (!viewer.getWorld().equals(world) || viewer.getLocation().distanceSquared(at) > 48 * 48) continue;
+            if (plugin.dreaming(viewer) || !viewer.getWorld().equals(world) || viewer.getLocation().distanceSquared(at) > 48 * 48) continue;
             if (eyeTriggeredVanish) {
                 viewer.playSound(at, Sound.ENTITY_ENDERMAN_STARE, 1.0f, 0.60f);
             }
@@ -1527,5 +1527,68 @@ public final class HerobrineController implements Listener {
     private com.github.retrooper.packetevents.protocol.world.Location toPacketLocation(Location location) {
         return new com.github.retrooper.packetevents.protocol.world.Location(
                 location.getX(), location.getY(), location.getZ(), location.getYaw(), location.getPitch());
+    }
+
+    // Private actors share movement and skins, never the global scheduler or hunt state.
+    private HerobrineController(HerobrineController live){
+        plugin=live.plugin;
+        state=live.state;
+        mirrorSkins=live.mirrorSkins;
+        midpointSoundscape=live.midpointSoundscape;
+        impostorGear=live.impostorGear;
+    }
+    boolean busy(Player p){return target==p;}
+    PacketAvatar sleeper(Player p, Location bed){
+        var pair=mirrorSkins.get(p.getName());
+        UserProfile profile;
+        if(pair!=null) profile=freshProfile(pair.normal().value(),pair.normal().signature());
+        else {
+            var original=PacketEvents.getAPI().getPlayerManager().getUser(p).getProfile();
+            profile=new UserProfile(UUID.randomUUID(),p.getName(),original.getTextureProperties());
+        }
+        var body=new PacketAvatar(profile,ENTITY_IDS.getAndIncrement());
+        body.setLocation(toPacketLocation(bed));
+        return body;
+    }
+    HerobrineController dreamActor(Player p,int distance,Location preferred){
+        var actor=new HerobrineController(this);
+        actor.target=p;
+        Location base=p.getLocation();
+        Location fallback=null;
+        if(preferred!=null && actor.hasRoom(preferred) && actor.hasSupport(preferred))fallback=preferred;
+        search: for(int r=fallback==null?distance:0;r>=1;r--){
+            for(int i=0;i<16;i++){
+                double angle=Math.toRadians(base.getYaw()+((i%2==0?1:-1)*((i+1)/2)*22.5));
+                for(int dy:new int[]{0,-1,1,-2,2,-3,3}){
+                    var at=base.clone().add(-Math.sin(angle)*r,dy,Math.cos(angle)*r);
+                    at.setX(at.getBlockX()+.5); at.setZ(at.getBlockZ()+.5); at.setY(at.getBlockY());
+                    if(!actor.hasRoom(at) || !actor.hasSupport(at) || at.getBlock().isLiquid())continue;
+                    actor.npcLocation=at;
+                    if(fallback==null)fallback=at;
+                    if(actor.hasClearAttackPath()){fallback=at;break search;}
+                }
+            }
+        }
+        if(fallback==null) fallback=base.clone().add(base.getDirection().setY(0).multiply(1.25));
+        actor.npcLocation=fallback;
+        actor.createNpc(fallback);
+        Object ch=PacketEvents.getAPI().getPlayerManager().getChannel(p);
+        if(actor.npc==null || ch==null)throw new IllegalStateException("Missing nightmare actor or channel");
+        try{
+            actor.npc.spawnMannequin(ch);
+            actor.faceTarget();
+            return actor;
+        }catch(RuntimeException e){actor.npc.despawnAll();throw e;}
+    }
+    boolean dreamMove(double speed){
+        moveAdvanced(target.getLocation(),speed,true);
+        boolean hit=npcLocation.distanceSquared(target.getLocation())<=3.42 && hasClearAttackPath();
+        if(hit && speed>.2)swingMainArm();
+        return hit;
+    }
+    void dreamPitch(float pitch){rotateImpostor(npcLocation.getYaw(),pitch);}
+    void hideDream(boolean effects){
+        npc.despawnAll();
+        if(effects)emitVanishParticles(target::spawnParticle,npcLocation);
     }
 }

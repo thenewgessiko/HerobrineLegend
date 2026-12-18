@@ -21,6 +21,8 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             "jumpscare", "attack", "fear", "setfear"));
     private static final List<String> FEAR_VALUES = Collections.unmodifiableList(Arrays.asList(
             "0", "5", "25", "30", "40", "50", "65", "70", "75", "80", "85", "90", "95", "100", "110", "115", "120", "125", "130", "135", "140", "145", "170", "190", "195", "199", "200"));
+    private Nightmares nightmares;
+    boolean dreaming(Player p){return nightmares!=null && nightmares.contains(p);}
     private RitualManager ritualManager;
     private HorrorManager horrorManager;
     private EncounterState encounterState;
@@ -37,6 +39,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             changed |= FearRoadmap.upgrade(current);
             changed |= Possession.install(current);
             changed |= Impostor.install(current);
+            changed |= DreamClock.install(current);
             if (!current.contains(PacketAvatar.ENABLED)) {
                 current.set(PacketAvatar.ENABLED,true);
                 changed=true;
@@ -92,10 +95,12 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.setHorrorManager(horrorManager);
         getServer().getPluginManager().registerEvents(ritualManager, this);
         getServer().getPluginManager().registerEvents(herobrineController, this);
+        nightmares=new Nightmares(this,encounterState,herobrineController);
+        nightmares.start();
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.5-dev15 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev16 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }
@@ -103,6 +108,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
 
     @Override
     public void onDisable() {
+        if(nightmares!=null) nightmares.close();
         if (horrorManager != null) horrorManager.shutdown();
         if (herobrineController != null) herobrineController.shutdown();
         if (encounterState != null) encounterState.save();
@@ -121,6 +127,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             return true;
         }
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            nightmares.stopAll();
             reloadConfig();
             herobrineController.refreshConfiguration();
             horrorManager.refreshConfiguration();

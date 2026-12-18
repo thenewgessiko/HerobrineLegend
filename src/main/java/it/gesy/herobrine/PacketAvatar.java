@@ -25,6 +25,7 @@ final class PacketAvatar extends NPC {
     }
 
     static ItemProfile skin(UserProfile profile) {
+        if(profile.getTextureProperties().isEmpty())return new ItemProfile(profile.getName(),profile.getUUID(),List.of());
         var property=profile.getTextureProperties().getFirst();
         return new ItemProfile(profile.getName(),profile.getUUID(),List.of(
                 new ItemProfile.Property("textures",property.getValue(),property.getSignature())));
@@ -43,6 +44,19 @@ final class PacketAvatar extends NPC {
             new EntityData<>(19,EntityDataTypes.OPTIONAL_ADV_COMPONENT,Optional.empty()));
     }
 
+    static List<EntityData<?>> sleepingData(String name,org.bukkit.Location at){
+        return List.of(
+            new EntityData<>(2,EntityDataTypes.OPTIONAL_ADV_COMPONENT,Optional.<Component>of(Component.text(name))),
+            new EntityData<>(3,EntityDataTypes.BOOLEAN,true),
+            new EntityData<>(6,EntityDataTypes.ENTITY_POSE,com.github.retrooper.packetevents.protocol.entity.pose.EntityPose.SLEEPING),
+            new EntityData<>(14,EntityDataTypes.OPTIONAL_BLOCK_POSITION,Optional.of(
+                new com.github.retrooper.packetevents.util.Vector3i(at.getBlockX(),at.getBlockY(),at.getBlockZ()))));
+    }
+    void sleeping(Object channel,String name,org.bukkit.Location at){
+        spawnMannequin(channel);
+        PacketEvents.getAPI().getProtocolManager().sendPacket(channel,
+                new WrapperPlayServerEntityMetadata(getId(),sleepingData(name,at)));
+    }
     void spawnMannequin(Object channel) { spawnMannequin(channel,null); }
 
     void spawnMannequin(Object channel,Impostor event) {

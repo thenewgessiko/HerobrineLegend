@@ -3,6 +3,40 @@
 # Original names/defaults retained; extensions below remain available.
 # ============================================
 config-version: 9
+# Private nightmares. One per player per night. Does not grant Fear.
+nightmares:
+  enabled: true
+  once-per-night: true
+  restless-sleep:
+    enabled: true
+    min-fear: 65
+    max-fear: 99
+    duration-seconds: 8
+  the-bedside:
+    enabled: true
+    min-fear: 100
+    max-fear: 134
+    duration-seconds: 15
+  the-limbo:
+    enabled: true
+    min-fear: 135
+    max-fear: 169
+    duration-seconds: 60
+    world-name: herobrine_limbo
+    copy-radius: 64
+    stabilization-seconds: 2
+    preparation-timeout-seconds: 30
+    nether-sounds: true
+    ash-particles: true
+    sleeping-clone: true
+    hunting:
+      start-after-seconds: 30
+  sleep-paralysis:
+    enabled: true
+    min-fear: 170
+    max-fear: 199
+    duration-seconds: 20
+
 
 # Shared mannequin. The copied identity is excluded, even on reconnect.
 # Fear 120 Observer, 125 Wanderer, 130 Follower, 135 Betrayal. Mirror has priority.
