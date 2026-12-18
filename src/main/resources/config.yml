@@ -4,6 +4,18 @@
 # ============================================
 config-version: 9
 
+# Visible land mobs watch one player. No suitable mob -> normal stalking.
+# Doppelganger milestones take priority. Radius 2-32, max mobs 1-16, seconds 1-30.
+possession:
+  enabled: true
+  min-fear: 65
+  max-fear: 89
+  radius: 16
+  max-mobs: 6
+  duration-seconds: 8
+  particles: true
+  sounds: true
+
 engine:
   type: PACKETEVENTS
   # Packet-only mannequins on matching 26.2/26.3 clients and servers. False restores player NPCs.

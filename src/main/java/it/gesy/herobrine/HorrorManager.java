@@ -61,15 +61,19 @@ public final class HorrorManager {
     }
 
     public void onEncounter(Player player, boolean attacking) {
+        onAppearance(player,true,true);
+    }
+
+    void onAppearance(Player player,boolean sounds,boolean particles) {
         if (!state.isActive() || !plugin.getConfig().getBoolean("horror.enabled", true)) return;
         // One appearance = one Fear event, even if an ambient sound is played.
         // In stalking and hunting ambient audio only accompanies an appearance.
         addFear(player, 5);
-        if (plugin.getConfig().getBoolean("horror.effects.spawn-sound", true)) {
+        if (sounds && plugin.getConfig().getBoolean("horror.effects.spawn-sound", true)) {
             soundscape.playAppearanceEerie(player);
         }
 
-        if (plugin.getConfig().getBoolean("horror.effects.spawn-particles", true))
+        if (particles && plugin.getConfig().getBoolean("horror.effects.spawn-particles", true))
             player.spawnParticle(Particle.SMOKE, player.getLocation().add(0, 1, 0), 12, .6, .7, .6, .01);
     }
 

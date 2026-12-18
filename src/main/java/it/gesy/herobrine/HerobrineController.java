@@ -56,6 +56,7 @@ public final class HerobrineController implements Listener {
     // A +5 award must never reclassify the encounter already on screen.
     private boolean aggressiveStalking;
     private AdvancedStalking advanced;
+    private Possession possession;
     private Location walkGoal;
     private int detourTicks;
     private Vector detour;
@@ -124,6 +125,7 @@ public final class HerobrineController implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
+        if (possession != null && target == event.getPlayer()) despawn(false);
         if (npc == null) return;
         Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(event.getPlayer());
         if (channel != null && mirror == null) npc.despawn(channel);
@@ -135,7 +137,7 @@ public final class HerobrineController implements Listener {
 
     /** Forces a five-second attack regardless of fear, but only while the altar is active. */
     public boolean forceAttack(Player player) {
-        if (mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -159,7 +161,7 @@ public final class HerobrineController implements Listener {
 
     /** Forced visual encounter; requires an active altar and does not modify fear. */
     public boolean forceJumpscare(Player player) {
-        if (mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -188,8 +190,22 @@ public final class HerobrineController implements Listener {
             midpointSoundPlayed = true;
             completedHunts.clear();
             lastSelectedTarget = null;
-            if (npc != null) despawn();
+            if (npc != null || possession != null) despawn(possession == null);
             nextStalkingAttemptAt = encounterClockTicks + 300;
+            return;
+        }
+
+        if (possession != null) {
+            try {
+                Location anchor=state.getAnchor();
+                if (target==null || !target.isOnline() || target.isDead() || anchor==null
+                        || target.getWorld()!=anchor.getWorld()
+                        || target.getGameMode()==org.bukkit.GameMode.SPECTATOR) despawn(false);
+                else if (!possession.advance(target)) despawn(true);
+            } catch (RuntimeException error) {
+                plugin.getLogger().warning("Possession interrupted: "+error);
+                despawn(false);
+            }
             return;
         }
 
@@ -411,6 +427,17 @@ public final class HerobrineController implements Listener {
             FearRoadmap plan = FearRoadmap.choose(horrorManager.getFear(player),
                     horrorManager.isHunting(player),plugin.getConfig());
             if (plan.mirror() && mirrorSkins.pending(player.getName())) continue;
+            if (Possession.selected(plan,plugin.getConfig())) {
+                Possession event=new Possession(player,plugin.getConfig());
+                if (!event.empty()) {
+                    possession=event;
+                    target=player;
+                    lastSelectedTarget=player.getUniqueId();
+                    horrorManager.onAppearance(player,event.sounds,event.particles);
+                    plugin.getLogger().info("Possession near "+player.getName()+" at Fear "+initialFear);
+                    return;
+                }
+            }
             Location spawn = findSpawnLocation(player);
             if (spawn == null) continue;
             lastSelectedTarget = player.getUniqueId();
@@ -1153,12 +1180,18 @@ public final class HerobrineController implements Listener {
     private void despawn() { despawn(true); }
 
     private void despawn(boolean effects) {
-        if (npc != null) {
+        if (npc != null || possession != null) {
             // Every real disappearance starts a 30-second GLOBAL cooldown.
             // One guaranteed, target-local sound is scheduled at the 15-second midpoint.
             nextGlobalAppearanceAt = encounterClockTicks + 600L;
             midpointSoundAt = encounterClockTicks + 300L;
             midpointSoundPlayed = false;
+        }
+        if (possession != null) {
+            Possession ending=possession;
+            possession=null;
+            try { ending.release(effects && state.isActive()); }
+            catch (RuntimeException error) { plugin.getLogger().warning("Possession cleanup: "+error); }
         }
         if (npc != null && target != null && !forcedAttack) {
             UUID id = target.getUniqueId();
