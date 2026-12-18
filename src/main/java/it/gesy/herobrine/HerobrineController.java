@@ -1,7 +1,6 @@
 package it.gesy.herobrine;
 
 import com.github.retrooper.packetevents.PacketEvents;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoUpdate;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove;
 import com.github.retrooper.packetevents.protocol.npc.NPC;
 import com.github.retrooper.packetevents.protocol.player.GameMode;
@@ -52,7 +51,6 @@ public final class HerobrineController implements Listener {
     private BukkitTask task;
     private final MirrorSkins mirrorSkins;
     private MirrorReplay mirror;
-    private UUID pendingMirrorProfile;
     private Scoreboard mirrorBoard;
     private NPC npc;
     private Player target;
@@ -494,61 +492,37 @@ public final class HerobrineController implements Listener {
         despawn(false);
     }
 
-    private UserProfile mirrorProfile(boolean reveal) {
-        UUID id = mirror.pair.profileId(target.getUniqueId(),reveal);
-        MirrorSkins.Signed texture = mirror.pair.texture(reveal);
-        String name = (reveal ? "HLc" : "HLm") + id.toString().substring(0,8);
-        return new UserProfile(id,name,List.of(new TextureProperty("textures",texture.value(),texture.signature())));
-    }
-
     private void showMirror(boolean reveal) {
-        UserProfile profile = mirrorProfile(reveal);
-        npcProfileName = profile.getName();
-        npcTeamName = "hlm"+profile.getUUID().toString().substring(0,8);
-        npc = new NPC(profile,ENTITY_IDS.getAndIncrement(),GameMode.SURVIVAL,Component.empty(),null,null,null);
-        npc.setLocation(toPacketLocation(npcLocation));
         Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(target);
         if (channel==null) throw new IllegalStateException("Missing player channel");
+        MirrorSkins.Signed texture = mirror.pair.texture(reveal);
+        createNpc(npcLocation, texture.value(), texture.signature());
         mirrorBoard = target.getScoreboard();
-        hideNameFor(target);
-        if (reveal && profile.getUUID().equals(pendingMirrorProfile)) {
-            // Profile already registered. Spawn the entity once, without a second ADD_PLAYER.
-            var spawnPacket = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity(
-                    npc.getId(),profile.getUUID(),com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.PLAYER,
-                    npc.getLocation(),npc.getLocation().getYaw(),0,null);
-            PacketEvents.getAPI().getProtocolManager().sendPacket(channel,spawnPacket);
-            npc.getChannels().add(channel);
-        } else {
-            npc.spawn(channel);
-        }
-        if (reveal) {
-            pendingMirrorProfile = null;
-        } else if (!mirror.basicPackets) {
-            // Announce the second profile only to the viewer. No second entity or TAB entry.
-            UserProfile next = mirrorProfile(true);
-            pendingMirrorProfile = next.getUUID();
-            var info = new WrapperPlayServerPlayerInfoUpdate(WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,
-                    new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(next));
-            PacketEvents.getAPI().getProtocolManager().sendPacket(channel,info);
-        }
+        // Install the hidden team before either private spawn.
+        spawnHidden(target,channel);
         mirror.spawned(npc);
         npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
     }
 
     private void clearMirrorProfile() {
         if (npc != null) {
-            var remove = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove(npc.getProfile().getUUID());
+            var remove = new WrapperPlayServerPlayerInfoRemove(npc.getProfile().getUUID());
             for (Object channel : npc.getChannels())
                 PacketEvents.getAPI().getProtocolManager().sendPacket(channel,remove);
             npc.despawnAll();
         }
+        npc = null;
+        clearMirrorTeam();
+        npcTeamName = null;
+        npcProfileName = null;
+    }
+
+    private void clearMirrorTeam() {
         if (mirrorBoard != null && npcTeamName != null) {
             Team team = mirrorBoard.getTeam(npcTeamName);
             if (team != null) team.unregister();
         }
         mirrorBoard = null;
-        npcTeamName = null;
-        npcProfileName = null;
     }
 
     private void tickMirror() {
@@ -562,6 +536,11 @@ public final class HerobrineController implements Listener {
             emitVanishParticles(target::spawnParticle,npcLocation);
             despawn(false);
             return;
+        }
+        if (target.getScoreboard()!=mirrorBoard) {
+            clearMirrorTeam();
+            mirrorBoard=target.getScoreboard();
+            hideNameFor(target);
         }
         MirrorReplay.Frame f = mirror.advance(tick,target);
         if (f != null) {
@@ -646,11 +625,20 @@ public final class HerobrineController implements Listener {
             target = null;
             return;
         }
-        UUID profileId = UUID.randomUUID();
-        npcProfileName = "HB" + profileId.toString().replace("-", "").substring(0, 12);
-        npcTeamName = "hb" + profileId.toString().replace("-", "").substring(0, 12);
-        UserProfile profile = new UserProfile(profileId, npcProfileName,
-                List.of(new TextureProperty("textures", texture, signature == null || signature.isBlank() ? null : signature)));
+        createNpc(location,texture,signature);
+    }
+
+    static UserProfile freshProfile(String texture, String signature) {
+        UUID id = UUID.randomUUID();
+        String name = "HB" + id.toString().replace("-", "").substring(0,12);
+        return new UserProfile(id,name,List.of(new TextureProperty("textures",texture,
+                signature == null || signature.isBlank() ? null : signature)));
+    }
+
+    private void createNpc(Location location, String texture, String signature) {
+        UserProfile profile = freshProfile(texture,signature);
+        npcProfileName = profile.getName();
+        npcTeamName = npcProfileName.toLowerCase(java.util.Locale.ROOT);
         npc = new NPC(profile, ENTITY_IDS.getAndIncrement(), GameMode.SURVIVAL, Component.empty(), null, null, null);
         npc.setLocation(toPacketLocation(location));
     }
@@ -662,13 +650,17 @@ public final class HerobrineController implements Listener {
             if (channel == null) continue;
             if (viewer.getWorld().equals(npcLocation.getWorld())) {
                 if (!npc.hasSpawned(channel)) {
-                    hideNameFor(viewer);
-                    npc.spawn(channel);
+                    spawnHidden(viewer,channel);
                 }
             } else if (npc.hasSpawned(channel)) {
                 npc.despawn(channel);
             }
         }
+    }
+
+    private void spawnHidden(Player viewer, Object channel) {
+        hideNameFor(viewer);
+        npc.spawn(channel);
     }
 
     private void hideNameFor(Player viewer) {
@@ -1041,15 +1033,6 @@ public final class HerobrineController implements Listener {
         }
         huntingAppearanceInProgress = false;
         if (mode == Mode.MIRROR) {
-            if (pendingMirrorProfile != null) {
-                UUID pending = pendingMirrorProfile;
-                pendingMirrorProfile = null;
-                if (target != null && target.isOnline()) {
-                    Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(target);
-                    if (channel != null) PacketEvents.getAPI().getProtocolManager().sendPacket(channel,
-                            new WrapperPlayServerPlayerInfoRemove(pending));
-                }
-            }
             clearMirrorProfile();
             mirror = null;
         } else if (npc != null && effects) playDespawnEffects();

@@ -111,12 +111,17 @@ public final class MirrorChecks {
         old.set("doppelganger.enabled",false);
         check(!selected(55,old));
         var pair = new MirrorSkins.Pair(new MirrorSkins.Signed("normal","a"),new MirrorSkins.Signed("white","b"));
-        var owner = java.util.UUID.randomUUID();
-        check(pair.profileId(owner,true).equals(pair.profileId(owner,true)));
-        check(!pair.profileId(owner,false).equals(pair.profileId(owner,true)));
-        check(!pair.profileId(owner,true).equals(owner));
-        check(pair.texture(false).equals(pair.normal()) && pair.texture(true).equals(pair.corrupted()));
-        check(!pair.profileId(owner,true).equals(pair.profileId(java.util.UUID.randomUUID(),true)));
+        var ids = new java.util.HashSet<java.util.UUID>();
+        var names = new java.util.HashSet<String>();
+        for(int i=0;i<100;i++) {
+            var signed=pair.texture(i%2==1);
+            check(signed.equals(i%2==1?pair.corrupted():pair.normal()));
+            var profile=HerobrineController.freshProfile(signed.value(),signed.signature());
+            check(ids.add(profile.getUUID()) && profile.getUUID().version()==4);
+            check(names.add(profile.getName()) && profile.getName().matches("HB[0-9a-f]{12}"));
+            var property=profile.getTextureProperties().getFirst();
+            check(property.getValue().equals(signed.value()) && property.getSignature().equals(signed.signature()));
+        }
         var standard = MirrorSkins.Layout.load(config).forPlayer("Any");
         check(standard.equals(new MirrorSkins.Eyes(2,2,4,1)));
         config.set("doppelganger.eye-rows.Other",3);
