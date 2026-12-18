@@ -109,7 +109,7 @@ public final class Soundscape {
         }
     }
 
-    /** Fear 30-100: cave ambience only; ignore stale custom appearance pools. */
+    /** Fear 30-200: cave ambience only; ignore stale custom appearance pools. */
     public boolean playAppearanceEerie(Player player) {
         return play(player, "cave", player.getLocation());
     }

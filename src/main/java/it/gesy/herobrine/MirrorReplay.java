@@ -32,7 +32,7 @@ final class MirrorReplay {
     static boolean smokeAt(int tick) {
         return tick>=REVEAL && tick<SNAP && (tick-REVEAL)%5==0;
     }
-    static final java.util.List<Integer> DEFAULT_LEVELS = java.util.List.of(40,75,90);
+    static final java.util.List<Integer> DEFAULT_LEVELS = java.util.List.of(40,80,110,140,170,190);
 
     static boolean migrate(org.bukkit.configuration.ConfigurationSection config) {
         if (!config.isConfigurationSection("doppelganger")) return false;
@@ -51,7 +51,7 @@ final class MirrorReplay {
     }
 
     static boolean selected(int fear, org.bukkit.configuration.ConfigurationSection config) {
-        return fear>=30 && fear<100 && config.getBoolean("doppelganger.enabled",true)
+        return fear>=30 && fear<FearRoadmap.maximum(config) && config.getBoolean("doppelganger.enabled",true)
                 && config.getIntegerList("doppelganger.fear-levels").contains(fear);
     }
     record Gear(ItemStack main, ItemStack off, ItemStack head, ItemStack chest, ItemStack legs, ItemStack feet) {

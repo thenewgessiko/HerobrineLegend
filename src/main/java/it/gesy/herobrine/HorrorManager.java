@@ -137,11 +137,11 @@ public final class HorrorManager {
 
     private void addFear(Player player, int amount) {
         if (!plugin.getConfig().getBoolean("horror.fear.enabled", true)) return;
-        int max = Math.max(1, plugin.getConfig().getInt("horror.fear.max-level", 100));
+        int max = FearRoadmap.maximum(plugin.getConfig());
         UUID id = player.getUniqueId();
         if (huntingStarted.containsKey(id)) return;
         int before = fear.getOrDefault(id, 0);
-        // Every event/appearance adds five Fear; hunting stays locked at 100.
+        // Every event/appearance adds five Fear; hunting stays locked at the maximum.
         int current = Math.min(max, before + (amount <= 0 ? 0 : 5));
         fear.put(id, current);
         if (current >= max && plugin.getConfig().getBoolean("fear.cycling.enabled", true)) huntingStarted.put(id, ticks);
@@ -159,7 +159,7 @@ public final class HorrorManager {
     public int getFear(Player player) { return fear.getOrDefault(player.getUniqueId(), 0); }
 
     public void setFear(Player player, int level) {
-        int max = Math.max(1, plugin.getConfig().getInt("fear.max-level", 100));
+        int max = FearRoadmap.maximum(plugin.getConfig());
         int clamped = Math.max(0, Math.min(max, level));
         UUID id = player.getUniqueId();
         fear.put(id, clamped);
@@ -195,7 +195,7 @@ public final class HorrorManager {
     }
 
     private void updateHostility(UUID id, int level) {
-        int start = plugin.getConfig().getInt("combat.fear.activate-at", 100);
+        int start = FearRoadmap.maximum(plugin.getConfig());
         int stop = plugin.getConfig().getInt("combat.fear.deactivate-below", 70);
         if (level >= start) hostile.add(id);
         else if (level < stop) hostile.remove(id);

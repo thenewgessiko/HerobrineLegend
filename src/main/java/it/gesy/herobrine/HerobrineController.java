@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Drives the client-side player NPC and the first stalking/attack behaviour. */
 public final class HerobrineController implements Listener {
-    private enum Mode { NONE, MIRROR, STALKING, STALKING_JUMPSCARE, ATTACK_WINDUP, ATTACKING }
+    private enum Mode { NONE, MIRROR, ADVANCED, STALKING, STALKING_JUMPSCARE, ATTACK_WINDUP, ATTACKING }
 
     private static final AtomicInteger ENTITY_IDS = new AtomicInteger(1_500_000_000);
     private static final int ATTACK_DURATION_TICKS = 5 * 20;
@@ -55,6 +55,10 @@ public final class HerobrineController implements Listener {
     private Mode mode = Mode.NONE;
     // A +5 award must never reclassify the encounter already on screen.
     private boolean aggressiveStalking;
+    private AdvancedStalking advanced;
+    private Location walkGoal;
+    private int detourTicks;
+    private Vector detour;
     private int modeTicks;
     private int modeDurationTicks;
     private int nextAttemptTicks;
@@ -233,6 +237,10 @@ public final class HerobrineController implements Listener {
         emitManifestationSmoke();
         if (stalkingContactCooldown > 0) stalkingContactCooldown--;
 
+        if (mode == Mode.ADVANCED) {
+            tickAdvanced();
+            return;
+        }
         if (mode == Mode.STALKING_JUMPSCARE) {
             faceTarget();
             emitPresenceParticles();
@@ -416,7 +424,8 @@ public final class HerobrineController implements Listener {
                             + " at Fear " + plan.start() + ". Check signed skins and connection. Using stalking.");
                 }
                 target = player;
-                mode = Mode.STALKING;
+                mode = plan.advanced() ? Mode.ADVANCED : Mode.STALKING;
+                if (plan.advanced()) advanced = new AdvancedStalking(plugin.getConfig());
                 aggressiveStalking = plan.aggressive();
                 modeTicks = 0;
                 modeDurationTicks = plugin.getConfig().getInt("herobrine.stalking.duration-seconds", 15) * 20;
@@ -714,6 +723,111 @@ public final class HerobrineController implements Listener {
         npc.updateRotation(npcLocation.getYaw(), npcLocation.getPitch());
     }
 
+    private boolean watchingAdvanced() {
+        Location eye=target.getEyeLocation();
+        var box=new org.bukkit.util.BoundingBox(npcLocation.getX()-.34,npcLocation.getY(),
+                npcLocation.getZ()-.34,npcLocation.getX()+.34,npcLocation.getY()+1.85,npcLocation.getZ()+.34);
+        Vector direction=eye.getDirection();
+        var hit=box.rayTrace(eye.toVector(),direction,40);
+        if(hit==null) return false;
+        double distance=hit.getHitPosition().distance(eye.toVector());
+        return distance<.01 || eye.getWorld().rayTraceBlocks(eye,direction,distance,
+                org.bukkit.FluidCollisionMode.NEVER,true)==null;
+    }
+
+    private void tickAdvanced() {
+        Location player=target.getLocation();
+        if (player.distanceSquared(npcLocation)>48*48) { despawn(); return; }
+        var previous=advanced.phase;
+        boolean seen=previous==AdvancedStalking.Phase.WALK && watchingAdvanced();
+        boolean reached=previous==AdvancedStalking.Phase.FOLLOW
+                && player.distanceSquared(npcLocation)<=1.85*1.85
+                && Math.abs(player.getY()-npcLocation.getY())<=1.1
+                && hasSupport(npcLocation) && verticalVelocity<=0 && hasClearAttackPath();
+        advanced.advance(seen,reached);
+        if (seen) {
+            detourTicks=0;
+            midpointSoundscape.playAppearanceEerie(target);
+        }
+        switch(advanced.phase) {
+            case WALK -> {
+                if(walkGoal==null || modeTicks%45==0 || horizontalGap(walkGoal)<.55
+                        || horizontalGap(player)>advanced.radius+1) {
+                    double angle=random.nextDouble()*2*Math.PI;
+                    double radius=advanced.radius*(.35+.65*random.nextDouble());
+                    walkGoal=player.clone().add(Math.cos(angle)*radius,0,Math.sin(angle)*radius);
+                }
+                moveAdvanced(walkGoal,.16,false);
+            }
+            case FOLLOW -> moveAdvanced(player,.31,true);
+            case NO -> {
+                if(advanced.ticks==0) faceTarget();
+                float yaw=npcLocation.getYaw()+advanced.headOffset();
+                for(Object channel:npc.getChannels())
+                    PacketEvents.getAPI().getProtocolManager().sendPacket(channel,
+                        new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityHeadLook(
+                                npc.getId(),yaw));
+            }
+            case DONE -> {
+                eyeTriggeredVanish=previous==AdvancedStalking.Phase.NO;
+                despawn();
+            }
+        }
+    }
+
+    private double horizontalGap(Location goal) {
+        return Math.hypot(goal.getX()-npcLocation.getX(),goal.getZ()-npcLocation.getZ());
+    }
+
+    private boolean safeStep(Vector direction) {
+        Location probe=npcLocation.clone().add(direction.clone().multiply(.8));
+        if(!probe.getWorld().isChunkLoaded(probe.getBlockX()>>4,probe.getBlockZ()>>4)) return false;
+        if(!hasRoom(probe) && !hasRoom(probe.clone().add(0,1.01,0))) return false;
+        for(int i=0;i<4;i++) {
+            var block=probe.clone().subtract(0,i+.1,0).getBlock();
+            if(block.isLiquid()) return false;
+            if(!block.isPassable()) return true;
+        }
+        return false;
+    }
+
+    private void moveAdvanced(Location goal,double speed,boolean following) {
+        double gap=horizontalGap(goal);
+        Vector direction=goal.toVector().subtract(npcLocation.toVector()).setY(0);
+        if(gap>.001) direction.normalize();
+        else direction.zero();
+        if(detourTicks>0) { direction=detour.clone(); detourTicks--; }
+        boolean grounded=hasSupport(npcLocation) && verticalVelocity<=0;
+        if(grounded && direction.lengthSquared()>.01 && !safeStep(direction)) {
+            detourTicks=0;
+            for(int angle:new int[]{45,-45,85,-85,135,-135}) {
+                Vector side=direction.clone().rotateAroundY(Math.toRadians(angle));
+                if(safeStep(side)) {
+                    detour=side;
+                    detourTicks=5;
+                    direction=side;
+                    break;
+                }
+            }
+            if(detourTicks==0) direction.zero();
+        }
+        double step=following && gap<1.4 && hasClearAttackPath() ? 0 : Math.min(speed,gap);
+        Location next=resolveCollision(npcLocation,direction.clone().multiply(step));
+        if(grounded && next.distanceSquared(npcLocation)<.00001) {
+            walkGoal=null;
+            detourTicks=0;
+        }
+        float yaw=direction.lengthSquared()<.01 ? npcLocation.getYaw()
+                : yawToward(npcLocation,npcLocation.clone().add(direction));
+        next.setYaw(yaw);
+        next.setPitch(0);
+        moveNpcSmoothly(npcLocation,next);
+        npcLocation=next;
+        npc.setLocation(toPacketLocation(next));
+        if(following) faceTarget();
+        else npc.updateRotation(yaw,0);
+    }
+
     private boolean isTargetLookingAtHerobrine() {
         Location eyes = npcLocation.clone().add(0, 1.62, 0);
         Location playerEyes = target.getEyeLocation();
@@ -814,7 +928,8 @@ public final class HerobrineController implements Listener {
             // Detect the actual solid foot-level block, not only a full-body
             // collision (which may miss the ledge at fractional positions).
             boolean oneBlockLedge = false;
-            for (double distance = 1.0; distance <= 2.0; distance += 0.20) {
+            boolean walking = mode==Mode.ADVANCED && advanced.phase==AdvancedStalking.Phase.WALK;
+            for (double distance = walking ? .4 : 1.0; distance <= (walking ? 1.15 : 2.0); distance += 0.20) {
                 Location probe = feet.clone().add(direction.clone().multiply(distance));
                 Location footBlock = probe.clone().add(0, 0.10, 0);
                 Location landing = probe.clone().add(0, 1.01, 0);
@@ -855,6 +970,14 @@ public final class HerobrineController implements Listener {
                     if (!hasRoom(down) || hasSupport(down)) {
                         // Stop at the current floor; never snap upwards into
                         // an unrelated block or fall through the landing ledge.
+                        if (mode==Mode.ADVANCED) {
+                            // Finish short descents so a landed avatar can start the head gesture.
+                            for(int fine=0;fine<12 && !hasSupport(feet);fine++) {
+                                Location lower=feet.clone().subtract(0,.01,0);
+                                if(!hasRoom(lower)) break;
+                                feet=lower;
+                            }
+                        }
                         verticalVelocity = 0;
                         jumpTicksRemaining = 0;
                         break;
@@ -958,7 +1081,7 @@ public final class HerobrineController implements Listener {
     }
 
     private void playStalkingVanishLightning(World world, Location at) {
-        if (mode != Mode.STALKING && mode != Mode.STALKING_JUMPSCARE) return;
+        if (mode != Mode.ADVANCED && mode != Mode.STALKING && mode != Mode.STALKING_JUMPSCARE) return;
         boolean lightning = nextStalkingVanishLightning;
         nextStalkingVanishLightning = !nextStalkingVanishLightning;
         if (lightning) world.strikeLightningEffect(at);
@@ -1063,6 +1186,7 @@ public final class HerobrineController implements Listener {
         modeTicks = 0;
         forcedAttack = false;
         jumpscareRushTicks = 0;
+        advanced=null; walkGoal=null; detour=null; detourTicks=0;
         eyeTriggeredVanish = false;
     }
 

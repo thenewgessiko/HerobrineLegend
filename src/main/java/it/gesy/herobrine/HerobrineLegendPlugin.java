@@ -20,7 +20,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
     private static final List<String> PLAYER_ARGUMENT_COMMANDS = Collections.unmodifiableList(Arrays.asList(
             "jumpscare", "attack", "fear", "setfear"));
     private static final List<String> FEAR_VALUES = Collections.unmodifiableList(Arrays.asList(
-            "0", "5", "25", "30", "40", "50", "65", "75", "90", "95", "99", "100"));
+            "0", "5", "25", "30", "40", "50", "65", "80", "90", "95", "100", "110", "115", "120", "140", "145", "170", "190", "195", "199", "200"));
     private RitualManager ritualManager;
     private HorrorManager horrorManager;
     private EncounterState encounterState;
@@ -34,6 +34,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             var current = new org.bukkit.configuration.file.YamlConfiguration();
             current.load(path.toFile());
             boolean changed=MirrorReplay.migrate(current);
+            changed |= FearRoadmap.upgrade(current);
             if (!current.contains(PacketAvatar.ENABLED)) {
                 current.set(PacketAvatar.ENABLED,true);
                 changed=true;
@@ -92,7 +93,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.5-dev10 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev11 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }
@@ -156,7 +157,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         if (args.length == 2 && args[0].equalsIgnoreCase("fear")) {
             org.bukkit.entity.Player player = getServer().getPlayerExact(args[1]);
             if (player == null) { sender.sendMessage(ChatColor.RED + "Player is not online."); return true; }
-            sender.sendMessage(ChatColor.GOLD + player.getName() + ": Fear " + horrorManager.getFear(player) + "/100");
+            sender.sendMessage(ChatColor.GOLD + player.getName() + ": Fear " + horrorManager.getFear(player) + "/" + FearRoadmap.maximum(getConfig()));
             return true;
         }
         if (args.length == 3 && args[0].equalsIgnoreCase("setfear")) {
