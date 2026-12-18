@@ -558,6 +558,7 @@ public final class HerobrineController implements Listener {
         }
         int tick = ++modeTicks;
         if (tick >= MirrorReplay.END) {
+            playVanishSound(target, npcLocation);
             emitVanishParticles(target::spawnParticle,npcLocation);
             despawn(false);
             return;
@@ -955,6 +956,10 @@ public final class HerobrineController implements Listener {
         if (lightning) world.strikeLightningEffect(at);
     }
 
+    private static void playVanishSound(Player viewer, Location at) {
+        viewer.playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.55f);
+    }
+
     private void playDespawnEffects() {
         if (npcLocation == null || mode == Mode.NONE) return;
         World world = npcLocation.getWorld();
@@ -964,7 +969,7 @@ public final class HerobrineController implements Listener {
             if (eyeTriggeredVanish) {
                 viewer.playSound(at, Sound.ENTITY_ENDERMAN_STARE, 1.0f, 0.60f);
             }
-            viewer.playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.55f);
+            playVanishSound(viewer, at);
         }
         spawnOriginalVanishParticles(world, at);
         playStalkingVanishLightning(world, at);
