@@ -88,6 +88,7 @@ public final class HerobrineController implements Listener {
     public HerobrineController(HerobrineLegendPlugin plugin, EncounterState state) {
         this.plugin = plugin;
         this.state = state;
+        this.impostorGear=new ImpostorGear(plugin);
         this.mirrorSkins = new MirrorSkins(plugin);
         this.midpointSoundscape = new Soundscape(plugin);
     }
@@ -109,6 +110,7 @@ public final class HerobrineController implements Listener {
     }
 
     public void shutdown() {
+        for(Player player:Bukkit.getOnlinePlayers()) impostorGear.remember(player);
         mirrorSkins.close();
         if (task != null) task.cancel();
         task = null;
@@ -136,6 +138,7 @@ public final class HerobrineController implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
+        impostorGear.remember(event.getPlayer());
         if (possession != null && target == event.getPlayer()) despawn(false);
         if (npc == null) return;
         Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(event.getPlayer());
@@ -511,7 +514,8 @@ public final class HerobrineController implements Listener {
     }
 
     private Impostor impostor;
-    private String previousIdentity;
+    private final ImpostorGear impostorGear;
+    private final SkinRotation rotations=new SkinRotation();
 
     private boolean supportsImpostor(Player p) {
         var client=PacketEvents.getAPI().getPlayerManager().getClientVersion(p);
@@ -546,10 +550,8 @@ public final class HerobrineController implements Listener {
 
     private boolean startImpostor(Player p,Impostor.Act act) {
         if(!supportsImpostor(p)) return false;
-        var nearby=new java.util.HashSet<String>();
-        for(Player other:p.getWorld().getPlayers()) if(other.getLocation().distanceSquared(p.getLocation())<=32*32)
-            nearby.add(other.getName().toLowerCase(java.util.Locale.ROOT));
-        String name=Impostor.choose(mirrorSkins.identities(),p.getName(),previousIdentity,nearby,random);
+        var identities=mirrorSkins.identities();
+        String name=rotations.draw(identities,p.getName(),random);
         if(name==null) return false;
         var pair=mirrorSkins.get(name);
         if(pair==null) return false;
@@ -569,7 +571,7 @@ public final class HerobrineController implements Listener {
             despawn(false);
             return true;
         }
-        previousIdentity=name;
+        rotations.commit(p.getName(),identities.get(name));
         lastSelectedTarget=p.getUniqueId();
         horrorManager.onAppearance(p,false,false);
         plugin.getLogger().info("Impostor "+act+" as "+name+" for "+p.getName());
@@ -578,6 +580,7 @@ public final class HerobrineController implements Listener {
 
     // One audience for the actor, its profile changes, sounds, particles and fake lightning.
     private List<Player> syncImpostor(){
+        boolean newViewer=false;
         List<Player> viewers=new ArrayList<>();
         var manager=PacketEvents.getAPI().getPlayerManager();
         for(Player viewer:Bukkit.getOnlinePlayers()){
@@ -592,10 +595,12 @@ public final class HerobrineController implements Listener {
             }
             if(!npc.hasSpawned(channel)){
                 npc.spawnMannequin(channel,impostor);
+                newViewer=true;
                 npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
             }
             viewers.add(viewer);
         }
+        impostorGear.sync(impostor,npc,modeTicks,newViewer);
         return viewers;
     }
 
@@ -620,9 +625,15 @@ public final class HerobrineController implements Listener {
                 target.getLocation().distanceSquared(npcLocation)>impostor.radius*impostor.radius){
             despawn(false); return;
         }
+        int t=impostor.time(++modeTicks);
+        if(ImpostorGear.digging(impostor.act,t)){
+            if(impostor.work==null || !impostor.work.valid(npcLocation)){
+                if(impostor.work!=null || impostor.previous<100 || modeTicks%10==0)
+                    impostor.work=WandererWork.find(npcLocation);
+            }
+        } else impostor.work=null;
         var viewers=syncImpostor();
         if(!viewers.contains(target)){despawn(false);return;}
-        int t=impostor.time(++modeTicks);
         boolean betrayal=impostor.act==Impostor.Act.BETRAYAL;
         if(t>=400){
             for(Player v:viewers){
@@ -656,12 +667,16 @@ public final class HerobrineController implements Listener {
                     }
                     walkImpostor(walkGoal,.15,viewers);
                 } else if(t<200){
-                    rotateImpostor(npcLocation.getYaw(),65);
+                    var work=impostor.work;
+                    if(work==null){ faceTarget(); break; }
+                    var direction=npcLocation.clone().setDirection(work.aim().toVector()
+                            .subtract(npcLocation.toVector()).setY(work.aim().getY()-npcLocation.getY()-1.62));
+                    rotateImpostor(direction.getYaw(),direction.getPitch());
                     if(modeTicks%7==0){
                         MirrorReplay.swing(npc,this::swingMainArm);
-                        var block=npcLocation.clone().subtract(0,.15,0).getBlock().getBlockData();
+                        var block=work.block().getBlockData();
                         if(impostor.sounds) for(Player v:viewers)
-                            v.playSound(npcLocation,block.getSoundGroup().getHitSound(),.7f,.95f);
+                            v.playSound(work.aim(),block.getSoundGroup().getHitSound(),.7f,.95f);
                     }
                 } else faceTarget();
             }
@@ -1482,6 +1497,7 @@ public final class HerobrineController implements Listener {
             clearMirrorProfile();
             mirror = null;
         } else if (npc != null && effects && impostor==null) playDespawnEffects();
+        impostorGear.clear();
         impostor=null;
         if (npc != null) npc.despawnAll();
         removeNameTeams();

@@ -20,11 +20,6 @@ public final class ImpostorChecks {
             if(i<120 || i>=145 || i==140) check(act==null);
             else check(act.ordinal()==Math.min(3,(i-120)/5));
         }
-        var random=new Random(13);
-        check(Impostor.choose(List.of("Me"),"me",null,Set.of(),random)==null);
-        check(Impostor.choose(List.of("Me","Offline"),"me",null,Set.of(),random).equals("Offline"));
-        check(Impostor.choose(List.of("Me","Close","Far"),"me",null,Set.of("close"),random).equals("Far"));
-        check(Impostor.choose(List.of("Me","Close","Far"),"me","FAR",Set.of("close"),random).equals("Close"));
         check(!Impostor.visible("Friend","FRIEND",1,48));
         check(Impostor.visible("Friend","Me",100,48) && !Impostor.visible("Friend","Other",2500,48));
         var api=new AvatarChecks();

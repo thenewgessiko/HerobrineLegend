@@ -8,7 +8,7 @@ final class Impostor {
     enum Act { OBSERVER, WANDERER, FOLLOWER, BETRAYAL }
     static final Map<String,Object> DEFAULTS=Map.of("enabled",true,"duration-seconds",20,
         "viewer-radius",48,"nametag",true,"damage",1.0,"effects-seconds",3,"lightning",true,
-        "sounds",true,"particles",true);
+        "sounds",true,"particles",true,"equipment",true);
     static boolean install(ConfigurationSection c) {
         boolean changed=false;
         for(var e:DEFAULTS.entrySet()) if(!c.contains("impostor."+e.getKey())){
@@ -23,14 +23,6 @@ final class Impostor {
             || !c.getBoolean("impostor.enabled",true) || f<120 || f>=145) return null;
         return Act.values()[Math.min(3,(f-120)/5)];
     }
-    static String choose(Collection<String> ready,String target,String last,Set<String> nearby,Random rng) {
-        var pool=new ArrayList<>(ready);
-        pool.removeIf(target::equalsIgnoreCase);
-        if(pool.size()>1) pool.removeIf(n->n.equalsIgnoreCase(last));
-        var distant=pool.stream().filter(n->!nearby.contains(n.toLowerCase(Locale.ROOT))).toList();
-        if(!distant.isEmpty()) return distant.get(rng.nextInt(distant.size()));
-        return pool.isEmpty()?null:pool.get(rng.nextInt(pool.size()));
-    }
     static boolean visible(String identity,String viewer,double distanceSquared,int radius){
         return !identity.equalsIgnoreCase(viewer) && distanceSquared<=radius*radius;
     }
@@ -43,6 +35,7 @@ final class Impostor {
     final double damage;
     float startYaw;
     int previous=-1;
+    WandererWork work;
     boolean crouch,corrupt;
     Impostor(Act act,String name,UserProfile dark,ConfigurationSection c) {
         this.act=act; this.name=name; this.dark=dark;

@@ -12,6 +12,8 @@ impostor:
   duration-seconds: 20
   viewer-radius: 48
   nametag: true
+  # Live hands and armor, last known visuals on quit, inventory tools selected for the visible block.
+  equipment: true
   damage: 1.0
   effects-seconds: 3
   lightning: true
