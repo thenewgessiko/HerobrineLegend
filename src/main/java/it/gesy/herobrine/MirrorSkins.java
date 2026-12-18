@@ -24,6 +24,8 @@ final class MirrorSkins {
     record Pair(Signed normal, Signed corrupted) {
         Signed texture(boolean reveal) { return reveal ? corrupted : normal; }
     }
+    private final Map<String,String> spelling=new ConcurrentHashMap<>();
+    List<String> identities(){return ready.keySet().stream().map(k->spelling.getOrDefault(k,k)).toList();}
     private final Map<String,Pair> ready = new ConcurrentHashMap<>();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "HerobrineLegend-skins");
@@ -53,9 +55,10 @@ final class MirrorSkins {
         long version = ++generation;
         if (job != null) job.cancel(true);
         ready.clear();
+        spelling.clear();
         loading = Set.of();
         var config = plugin.getConfig();
-        if (!config.getBoolean("doppelganger.enabled", true)) return;
+        if (!config.getBoolean("doppelganger.enabled", true) && !config.getBoolean("impostor.enabled",true)) return;
         boolean upload = config.getBoolean("doppelganger.upload-to-mineskin", true);
         Layout layout = Layout.load(config);
         loading = null;
@@ -87,6 +90,7 @@ final class MirrorSkins {
                             // Sign the exact files used for the previews, including the original head overlay.
                             Pair textures = new Pair(sign(normal,upload),sign(dark,upload));
                             if (generation != version) return;
+                            spelling.put(name,filename.substring(0,filename.length()-4));
                             ready.put(name, textures);
                             log.info("Doppelganger ready: " + name + " eyes=" + eyes.width()+"x"+eyes.height()+" row="+eyes.row()+" eyesOnBase=true");
                         } catch (InterruptedException stopped) { return; }
@@ -276,7 +280,7 @@ final class MirrorSkins {
         String start = "--"+boundary+"\r\nContent-Disposition: form-data; name=\"visibility\"\r\n\r\nunlisted\r\n--"
             +boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\nContent-Type: image/png\r\n\r\n";
         var builder = HttpRequest.newBuilder(URI.create("https://api.mineskin.org/v2/generate"))
-            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev12-fix1")
+            .timeout(Duration.ofSeconds(75)).header("User-Agent","HerobrineLegend/0.4.5-dev13")
             .header("Content-Type","multipart/form-data; boundary="+boundary);
         String key = System.getenv("MINESKIN_API_KEY");
         if (key != null && !key.isBlank()) builder.header("Authorization","Bearer "+key.trim());

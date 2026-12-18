@@ -43,11 +43,19 @@ final class PacketAvatar extends NPC {
             new EntityData<>(19,EntityDataTypes.OPTIONAL_ADV_COMPONENT,Optional.empty()));
     }
 
-    void spawnMannequin(Object channel) {
+    void spawnMannequin(Object channel) { spawnMannequin(channel,null); }
+
+    void spawnMannequin(Object channel,Impostor event) {
         if (hasSpawned(channel)) return;
         var spawn=new WrapperPlayServerSpawnEntity(getId(),getProfile().getUUID(),EntityTypes.MANNEQUIN,
                 getLocation(),getLocation().getYaw(),0,null);
-        var metadata=new WrapperPlayServerEntityMetadata(getId(),appearance(getProfile()));
+        List<EntityData<?>> initial=new ArrayList<>(appearance(getProfile()));
+        if(event!=null) {
+            var changes=disguiseData(event);
+            initial.removeIf(old->changes.stream().anyMatch(change->change.getIndex()==old.getIndex()));
+            initial.addAll(changes);
+        }
+        var metadata=new WrapperPlayServerEntityMetadata(getId(),initial);
         var protocol=PacketEvents.getAPI().getProtocolManager();
         protocol.sendPacket(channel,spawn);
         getChannels().add(channel);
@@ -61,6 +69,27 @@ final class PacketAvatar extends NPC {
     }
 
     boolean isMannequin(Object channel) { return mannequins.contains(channel); }
+
+    void disguise(Object channel,Impostor event) {
+        if(!isMannequin(channel)) return;
+        PacketEvents.getAPI().getProtocolManager().sendPacket(channel,new WrapperPlayServerEntityMetadata(getId(),disguiseData(event)));
+    }
+
+    private static List<EntityData<?>> disguiseData(Impostor event) {
+        var label=Component.text(event.name).decoration(
+                net.kyori.adventure.text.format.TextDecoration.OBFUSCATED,event.corrupt);
+        boolean show=event.nametag;
+        List<EntityData<?>> data=new ArrayList<>();
+        data.add(new EntityData<>(2,EntityDataTypes.OPTIONAL_ADV_COMPONENT,
+                show ? Optional.<Component>of(label) : Optional.<Component>empty()));
+        data.add(new EntityData<>(3,EntityDataTypes.BOOLEAN,show));
+        if(event.corrupt) data.add(new EntityData<>(17,EntityDataTypes.RESOLVABLE_PROFILE,skin(event.dark)));
+        data.add(new EntityData<>(0,EntityDataTypes.BYTE,(byte)(event.crouch?2:0)));
+        data.add(new EntityData<>(6,EntityDataTypes.ENTITY_POSE,event.crouch?
+                com.github.retrooper.packetevents.protocol.entity.pose.EntityPose.CROUCHING:
+                com.github.retrooper.packetevents.protocol.entity.pose.EntityPose.STANDING));
+        return data;
+    }
 
     void reveal(UserProfile skinProfile) {
         if (mannequins.size()!=1 || getChannels().size()!=1)

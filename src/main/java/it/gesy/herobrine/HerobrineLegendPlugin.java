@@ -20,7 +20,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
     private static final List<String> PLAYER_ARGUMENT_COMMANDS = Collections.unmodifiableList(Arrays.asList(
             "jumpscare", "attack", "fear", "setfear"));
     private static final List<String> FEAR_VALUES = Collections.unmodifiableList(Arrays.asList(
-            "0", "5", "25", "30", "40", "50", "65", "70", "75", "80", "85", "90", "95", "100", "110", "115", "120", "140", "145", "170", "190", "195", "199", "200"));
+            "0", "5", "25", "30", "40", "50", "65", "70", "75", "80", "85", "90", "95", "100", "110", "115", "120", "125", "130", "135", "140", "145", "170", "190", "195", "199", "200"));
     private RitualManager ritualManager;
     private HorrorManager horrorManager;
     private EncounterState encounterState;
@@ -36,6 +36,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             boolean changed=MirrorReplay.migrate(current);
             changed |= FearRoadmap.upgrade(current);
             changed |= Possession.install(current);
+            changed |= Impostor.install(current);
             if (!current.contains(PacketAvatar.ENABLED)) {
                 current.set(PacketAvatar.ENABLED,true);
                 changed=true;
@@ -94,7 +95,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.5-dev12-fix1 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev13 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }

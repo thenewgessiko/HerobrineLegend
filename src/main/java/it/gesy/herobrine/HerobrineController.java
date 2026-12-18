@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Drives the client-side player NPC and the first stalking/attack behaviour. */
 public final class HerobrineController implements Listener {
-    private enum Mode { NONE, MIRROR, ADVANCED, STALKING, STALKING_JUMPSCARE, ATTACK_WINDUP, ATTACKING }
+    private enum Mode { NONE, IMPOSTOR, MIRROR, ADVANCED, STALKING, STALKING_JUMPSCARE, ATTACK_WINDUP, ATTACKING }
 
     private static final AtomicInteger ENTITY_IDS = new AtomicInteger(1_500_000_000);
     private static final int ATTACK_DURATION_TICKS = 5 * 20;
@@ -148,7 +148,7 @@ public final class HerobrineController implements Listener {
 
     /** Forces a five-second attack regardless of fear, but only while the altar is active. */
     public boolean forceAttack(Player player) {
-        if (possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -172,7 +172,7 @@ public final class HerobrineController implements Listener {
 
     /** Forced visual encounter; requires an active altar and does not modify fear. */
     public boolean forceJumpscare(Player player) {
-        if (possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
+        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || !player.isOnline() || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
@@ -241,6 +241,14 @@ public final class HerobrineController implements Listener {
             return;
         }
 
+        if (mode==Mode.IMPOSTOR) {
+            try { tickImpostor(); }
+            catch(RuntimeException failure){
+                plugin.getLogger().log(java.util.logging.Level.WARNING,"Impostor interrupted",failure);
+                despawn(false);
+            }
+            return;
+        }
         if (mode == Mode.MIRROR) {
             try { tickMirror(); }
             catch (RuntimeException failure) { abortMirror(failure); }
@@ -437,7 +445,14 @@ public final class HerobrineController implements Listener {
             if (scheduled && mirrorSkins.pending(player.getName())) continue;
             FearRoadmap plan = FearRoadmap.choose(horrorManager.getFear(player),
                     horrorManager.isHunting(player),plugin.getConfig());
-            if (plan.mirror() && mirrorSkins.pending(player.getName())) continue;
+            var act=Impostor.select(plan,plugin.getConfig());
+            if(act!=null) {
+                try { if(startImpostor(player,act)) return; }
+                catch(RuntimeException failure){
+                    plugin.getLogger().log(java.util.logging.Level.WARNING,"Impostor unavailable",failure);
+                    if(impostor!=null){despawn(false);return;}
+                }
+            }
             if (Possession.selected(plan,plugin.getConfig())) {
                 Possession event=new Possession(player,plugin.getConfig());
                 if (!event.empty()) {
@@ -493,6 +508,224 @@ public final class HerobrineController implements Listener {
         if (mirror != null && target == event.getPlayer()
                 && event.getAnimationType() == org.bukkit.event.player.PlayerAnimationType.ARM_SWING)
             mirror.swung = true;
+    }
+
+    private Impostor impostor;
+    private String previousIdentity;
+
+    private boolean supportsImpostor(Player p) {
+        var client=PacketEvents.getAPI().getPlayerManager().getClientVersion(p);
+        return client!=null && PacketAvatar.supported(plugin.getConfig().getBoolean(PacketAvatar.ENABLED,true),
+                PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion(),client.getProtocolVersion());
+    }
+
+    private Location impostorSpawn(Player p,Impostor.Act act) {
+        Location origin=p.getLocation();
+        origin.setPitch(0);
+        boolean behind=act==Impostor.Act.FOLLOWER;
+        Vector front=origin.getDirection().multiply(behind?-1:1);
+        int start=act==Impostor.Act.OBSERVER?8+random.nextInt(5):behind?6:8;
+        for(int distance=start;distance>=4;distance--){
+            for(int angle:new int[]{0,25,-25,55,-55,80,-80}){
+                Location at=origin.clone().add(front.clone().rotateAroundY(Math.toRadians(angle)).multiply(distance));
+                if(!at.getWorld().isChunkLoaded(at.getBlockX()>>4,at.getBlockZ()>>4)) continue;
+                at.setX(at.getBlockX()+.5); at.setZ(at.getBlockZ()+.5);
+                for(int dy:new int[]{0,-1,1,-2,2}){
+                    at.setY(origin.getBlockY()+dy);
+                    if(!isSafe(at) || !hasRoom(at)) continue;
+                    Vector ray=at.clone().add(0,1.55,0).subtract(p.getEyeLocation()).toVector();
+                    if(at.getWorld().rayTraceBlocks(p.getEyeLocation(),ray.clone().normalize(),ray.length(),
+                            org.bukkit.FluidCollisionMode.NEVER,true)!=null) continue;
+                    at.setYaw(yawToward(at,origin)+(act==Impostor.Act.OBSERVER?115:0));
+                    return at;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean startImpostor(Player p,Impostor.Act act) {
+        if(!supportsImpostor(p)) return false;
+        var nearby=new java.util.HashSet<String>();
+        for(Player other:p.getWorld().getPlayers()) if(other.getLocation().distanceSquared(p.getLocation())<=32*32)
+            nearby.add(other.getName().toLowerCase(java.util.Locale.ROOT));
+        String name=Impostor.choose(mirrorSkins.identities(),p.getName(),previousIdentity,nearby,random);
+        if(name==null) return false;
+        var pair=mirrorSkins.get(name);
+        if(pair==null) return false;
+        Location spawn=impostorSpawn(p,act);
+        if(spawn==null) return false;
+        var dark=pair.corrupted();
+        var normal=pair.normal();
+        impostor=new Impostor(act,name,freshProfile(dark.value(),dark.signature()),plugin.getConfig());
+        impostor.startYaw=spawn.getYaw();
+        mode=Mode.IMPOSTOR;
+        modeTicks=0;
+        target=p;
+        npcLocation=spawn;
+        npc=new PacketAvatar(freshProfile(normal.value(),normal.signature()),ENTITY_IDS.getAndIncrement());
+        npc.setLocation(toPacketLocation(spawn));
+        if(!syncImpostor().contains(p)){
+            despawn(false);
+            return true;
+        }
+        previousIdentity=name;
+        lastSelectedTarget=p.getUniqueId();
+        horrorManager.onAppearance(p,false,false);
+        plugin.getLogger().info("Impostor "+act+" as "+name+" for "+p.getName());
+        return true;
+    }
+
+    // One audience for the actor, its profile changes, sounds, particles and fake lightning.
+    private List<Player> syncImpostor(){
+        List<Player> viewers=new ArrayList<>();
+        var manager=PacketEvents.getAPI().getPlayerManager();
+        for(Player viewer:Bukkit.getOnlinePlayers()){
+            Object channel=manager.getChannel(viewer);
+            if(channel==null) continue;
+            boolean visible=viewer.getWorld()==npcLocation.getWorld()
+                    && Impostor.visible(impostor.name,viewer.getName(),viewer.getLocation().distanceSquared(npcLocation),impostor.radius)
+                    && supportsImpostor(viewer);
+            if(!visible){
+                if(npc.hasSpawned(channel)) npc.despawn(channel);
+                continue;
+            }
+            if(!npc.hasSpawned(channel)){
+                npc.spawnMannequin(channel,impostor);
+                npc.updateRotation(npcLocation.getYaw(),npcLocation.getPitch());
+            }
+            viewers.add(viewer);
+        }
+        return viewers;
+    }
+
+    private void rotateImpostor(float yaw,float pitch) {
+        npcLocation.setYaw(yaw);
+        npcLocation.setPitch(pitch);
+        npc.setLocation(toPacketLocation(npcLocation));
+        npc.updateRotation(yaw,pitch);
+    }
+
+    private void walkImpostor(Location goal,double speed,List<Player> viewers){
+        Location before=npcLocation.clone();
+        moveAdvanced(goal,speed,goal!=walkGoal);
+        if(impostor.sounds && modeTicks%8==0 && hasSupport(npcLocation) && before.distanceSquared(npcLocation)>.001){
+            var floor=npcLocation.clone().subtract(0,.15,0).getBlock().getBlockData().getSoundGroup();
+            for(Player v:viewers) v.playSound(npcLocation,floor.getStepSound(),.48f,1f);
+        }
+    }
+
+    private void tickImpostor(){
+        if(target.getGameMode()==org.bukkit.GameMode.SPECTATOR ||
+                target.getLocation().distanceSquared(npcLocation)>impostor.radius*impostor.radius){
+            despawn(false); return;
+        }
+        var viewers=syncImpostor();
+        if(!viewers.contains(target)){despawn(false);return;}
+        int t=impostor.time(++modeTicks);
+        boolean betrayal=impostor.act==Impostor.Act.BETRAYAL;
+        if(t>=400){
+            for(Player v:viewers){
+                if(impostor.particles) emitVanishParticles(v::spawnParticle,npcLocation);
+                if(impostor.sounds) playVanishSound(v,npcLocation);
+            }
+            if(betrayal && impostor.lightning) impostorFlash(viewers);
+            despawn(false);
+            return;
+        }
+        Location beforeMotion=npcLocation;
+        boolean wasCrouched=impostor.crouch;
+        boolean wasCorrupt=impostor.corrupt;
+        Location player=target.getLocation();
+        float yaw=yawToward(npcLocation,player);
+        switch(impostor.act){
+            case OBSERVER -> {
+                if(t<100) rotateImpostor(impostor.startYaw+(float)Math.sin(t*.05)*9,12);
+                else if(t<200){
+                    double diff=Math.IEEEremainder(yaw-impostor.startYaw,360);
+                    rotateImpostor(impostor.startYaw+(float)(diff*(t-100)/100),12*(200-t)/100f);
+                } else if(t<300) faceTarget();
+                else rotateImpostor(yaw,42f*Math.min((t-300)/60f,(400-t)/40f));
+            }
+            case WANDERER -> {
+                impostor.crouch=Impostor.greeting(t-200);
+                if(t<100 || t>=260 && t<340){
+                    if(walkGoal==null || horizontalGap(walkGoal)<.55 || modeTicks%52==0){
+                        double a=random.nextDouble()*2*Math.PI;
+                        walkGoal=player.clone().add(Math.cos(a)*6,0,Math.sin(a)*6);
+                    }
+                    walkImpostor(walkGoal,.15,viewers);
+                } else if(t<200){
+                    rotateImpostor(npcLocation.getYaw(),65);
+                    if(modeTicks%7==0){
+                        MirrorReplay.swing(npc,this::swingMainArm);
+                        var block=npcLocation.clone().subtract(0,.15,0).getBlock().getBlockData();
+                        if(impostor.sounds) for(Player v:viewers)
+                            v.playSound(npcLocation,block.getSoundGroup().getHitSound(),.7f,.95f);
+                    }
+                } else faceTarget();
+            }
+            case FOLLOWER -> {
+                double gap=horizontalGap(player);
+                if(t>=340) rotateImpostor(yaw+30f*(float)Math.sin((t-340)*Math.PI/15),0);
+                else if(!watchingAdvanced() && gap>5) walkImpostor(player,Math.min(.31,gap-5),viewers);
+                else faceTarget();
+            }
+            case BETRAYAL -> {
+                impostor.crouch=Impostor.greeting(t-100);
+                if(t<100 && horizontalGap(player)>1.85) walkImpostor(player,.16,viewers);
+                else if(t>=240 && t<320) rotateImpostor(yaw,Math.min(35,35f*(t-240)/40));
+                else faceTarget();
+                if(impostor.crossed(t,240) && impostor.sounds)
+                    for(Player v:viewers) corruptionCue(v,false);
+                if(t>=280) impostor.corrupt=true;
+                if(t>=280 && t<320 && modeTicks%5==0 && impostor.particles)
+                    for(Player v:viewers) corruptionSmoke(v::spawnParticle,npcLocation.clone().add(0,1,0));
+                if(impostor.crossed(t,320)) for(Player v:viewers){
+                    if(impostor.particles) emitVanishParticles(v::spawnParticle,npcLocation);
+                    if(impostor.sounds) corruptionCue(v,true);
+                }
+                if(impostor.crossed(t,360) && teleportNearTarget()){
+                    viewers=syncImpostor();
+                    if(impostor.sounds) for(Player v:viewers){
+                        v.playSound(npcLocation,Sound.ENTITY_ENDERMAN_STARE,1f,.60f);
+                        v.playSound(npcLocation,Sound.ENTITY_GHAST_SCREAM,1.1f,.55f);
+                    }
+                    if(impostor.effectTicks>0) for(var type:List.of(PotionEffectType.BLINDNESS,PotionEffectType.NAUSEA))
+                        target.addPotionEffect(new PotionEffect(type,impostor.effectTicks,0,false,false,true));
+                    if(impostor.damage>0) target.damage(impostor.damage);
+                }
+            }
+        }
+        if(beforeMotion==npcLocation && (!hasSupport(npcLocation) || verticalVelocity!=0)){
+            Location next=resolveCollision(npcLocation,new Vector());
+            moveNpcSmoothly(npcLocation,next);
+            npcLocation=next;
+            npc.setLocation(toPacketLocation(next));
+        }
+        if(wasCorrupt!=impostor.corrupt || wasCrouched!=impostor.crouch)
+            for(Object channel:npc.getChannels()) npc.disguise(channel,impostor);
+        impostor.previous=t;
+    }
+
+    private void corruptionCue(Player viewer,boolean snap){
+        if(snap) viewer.playSound(npcLocation,Sound.ENTITY_WARDEN_AGITATED,1f,.60f);
+        else viewer.playSound(npcLocation,Sound.AMBIENT_CAVE,1f,.75f);
+    }
+
+    private void impostorFlash(List<Player> viewers){
+        int id=ENTITY_IDS.getAndIncrement();
+        UUID uuid=UUID.randomUUID();
+        for(Player v:viewers){
+            var manager=PacketEvents.getAPI().getPlayerManager();
+            manager.sendPacket(v,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity(
+                    id,uuid,com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.LIGHTNING_BOLT,
+                    toPacketLocation(npcLocation),0f,0,null));
+            if(impostor.sounds) v.playSound(npcLocation,Sound.ENTITY_LIGHTNING_BOLT_THUNDER,.65f,.85f);
+            Bukkit.getScheduler().runTaskLater(plugin,()->{
+                if(v.isOnline()) manager.sendPacket(v,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities(id));
+            },5L);
+        }
     }
 
     private boolean tryMirror(Player player, Location spawn) {
@@ -618,7 +851,7 @@ public final class HerobrineController implements Listener {
         emitManifestationSmoke();
         if (tick < MirrorReplay.STOP) return;
         mirror.pose(npc,false,false);
-        if (tick == MirrorReplay.CORRUPT) target.playSound(npcLocation,Sound.AMBIENT_CAVE,1f,.75f);
+        if (tick == MirrorReplay.CORRUPT) corruptionCue(target,false);
         faceTarget();
         if (tick == MirrorReplay.REVEAL) {
             if (mirrorMannequin) {
@@ -635,7 +868,7 @@ public final class HerobrineController implements Listener {
         }
         if (tick == MirrorReplay.SNAP) {
             emitVanishParticles(target::spawnParticle,npcLocation);
-            target.playSound(npcLocation,Sound.ENTITY_WARDEN_AGITATED,1f,.60f);
+            corruptionCue(target,true);
         }
     }
 
@@ -698,6 +931,7 @@ public final class HerobrineController implements Listener {
     }
 
     private void updateViewers() {
+        if(impostor!=null){syncImpostor();return;}
         if (npc == null || npcLocation == null) return;
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(viewer);
@@ -898,7 +1132,13 @@ public final class HerobrineController implements Listener {
             Location candidate = player.clone().add(offset);
             candidate.setY(player.getY());
             if (!hasRoom(candidate) || !hasSupport(candidate)) continue;
-            Location previous = npcLocation.clone();
+            if(impostor!=null) {
+                Vector ray=candidate.clone().add(0,1.55,0).subtract(target.getEyeLocation()).toVector();
+                if(player.getWorld().rayTraceBlocks(target.getEyeLocation(),ray.clone().normalize(),ray.length(),
+                        org.bukkit.FluidCollisionMode.NEVER,true)!=null) continue;
+                verticalVelocity=0;
+                jumpTicksRemaining=0;
+            }
             candidate.setYaw(yawToward(candidate, target.getEyeLocation()));
             candidate.setPitch(0);
             // NPC.setLocation updates server-side position; packet teleport must reach viewers too.
@@ -973,7 +1213,8 @@ public final class HerobrineController implements Listener {
             // Detect the actual solid foot-level block, not only a full-body
             // collision (which may miss the ledge at fractional positions).
             boolean oneBlockLedge = false;
-            boolean walking = mode==Mode.ADVANCED && advanced.phase==AdvancedStalking.Phase.WALK;
+            boolean walking = mode==Mode.ADVANCED && advanced.phase==AdvancedStalking.Phase.WALK
+                    || mode==Mode.IMPOSTOR && impostor.act==Impostor.Act.WANDERER;
             for (double distance = walking ? .4 : 1.0; distance <= (walking ? 1.15 : 2.0); distance += 0.20) {
                 Location probe = feet.clone().add(direction.clone().multiply(distance));
                 Location footBlock = probe.clone().add(0, 0.10, 0);
@@ -1015,7 +1256,7 @@ public final class HerobrineController implements Listener {
                     if (!hasRoom(down) || hasSupport(down)) {
                         // Stop at the current floor; never snap upwards into
                         // an unrelated block or fall through the landing ledge.
-                        if (mode==Mode.ADVANCED) {
+                        if (mode==Mode.ADVANCED || mode==Mode.IMPOSTOR) {
                             // Finish short descents so a landed avatar can start the head gesture.
                             for(int fine=0;fine<12 && !hasSupport(feet);fine++) {
                                 Location lower=feet.clone().subtract(0,.01,0);
@@ -1240,7 +1481,8 @@ public final class HerobrineController implements Listener {
         if (mode == Mode.MIRROR) {
             clearMirrorProfile();
             mirror = null;
-        } else if (npc != null && effects) playDespawnEffects();
+        } else if (npc != null && effects && impostor==null) playDespawnEffects();
+        impostor=null;
         if (npc != null) npc.despawnAll();
         removeNameTeams();
         jumpTicksRemaining = 0;

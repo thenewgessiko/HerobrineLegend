@@ -4,6 +4,20 @@
 # ============================================
 config-version: 9
 
+# Shared mannequin. The copied identity is excluded, even on reconnect.
+# Fear 120 Observer, 125 Wanderer, 130 Follower, 135 Betrayal. Mirror has priority.
+# Timings scale with duration (10-60 seconds). Damage is in health points.
+impostor:
+  enabled: true
+  duration-seconds: 20
+  viewer-radius: 48
+  nametag: true
+  damage: 1.0
+  effects-seconds: 3
+  lightning: true
+  sounds: true
+  particles: true
+
 # All eligible land mobs in range freeze and watch one player. No suitable mob -> normal stalking.
 # Doppelganger milestones take priority. Radius 2-32, seconds 1-30.
 possession:
