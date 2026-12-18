@@ -92,7 +92,18 @@ public final class HerobrineController implements Listener {
         this.midpointSoundscape = new Soundscape(plugin);
     }
 
+    @EventHandler
+    public void onPossessionLoad(org.bukkit.event.world.EntitiesLoadEvent event) {
+        Possession.recover(event.getEntities());
+    }
+
+    @EventHandler
+    public void onPossessionUnload(org.bukkit.event.world.EntitiesUnloadEvent event) {
+        if (possession != null) possession.detach(event.getEntities());
+    }
+
     public void start() {
+        for(World world:Bukkit.getWorlds()) Possession.recover(world.getEntitiesByClass(org.bukkit.entity.Mob.class));
         if (task != null) task.cancel();
         task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 1L, 1L);
     }
@@ -433,7 +444,14 @@ public final class HerobrineController implements Listener {
                     possession=event;
                     target=player;
                     lastSelectedTarget=player.getUniqueId();
-                    horrorManager.onAppearance(player,event.sounds,event.particles);
+                    try {
+                        event.begin(player);
+                        horrorManager.onAppearance(player,event.sounds,false);
+                    } catch (RuntimeException failure) {
+                        plugin.getLogger().warning("Possession start failed: "+failure);
+                        despawn(false);
+                        return;
+                    }
                     plugin.getLogger().info("Possession near "+player.getName()+" at Fear "+initialFear);
                     return;
                 }
@@ -613,7 +631,7 @@ public final class HerobrineController implements Listener {
             }
         }
         if (MirrorReplay.smokeAt(tick)) {
-            target.spawnParticle(Particle.LARGE_SMOKE,npcLocation.clone().add(0,1,0),45,.32,.6,.32,.015);
+            corruptionSmoke(target::spawnParticle,npcLocation.clone().add(0,1,0));
         }
         if (tick == MirrorReplay.SNAP) {
             emitVanishParticles(target::spawnParticle,npcLocation);
@@ -1145,7 +1163,22 @@ public final class HerobrineController implements Listener {
 
     // One recipe for world-visible Herobrine and private mirror encounters.
     private static void emitVanishParticles(ParticleSink sink, Location at) {
-        Location center = at.clone().add(0, 1, 0);
+        spectralBurst(sink,at.clone().add(0,1,0));
+    }
+
+    private static void corruptionSmoke(ParticleSink sink,Location center) {
+        sink.emit(Particle.LARGE_SMOKE,center,45,.32,.6,.32,.015);
+    }
+
+    static void possessionSmoke(Location center) {
+        corruptionSmoke(center.getWorld()::spawnParticle,center);
+    }
+
+    static void possessionFinale(Location center) {
+        spectralBurst(center.getWorld()::spawnParticle,center);
+    }
+
+    private static void spectralBurst(ParticleSink sink,Location center) {
         sink.emit(Particle.SOUL, center, 42, .42, .75, .42, .045);
         sink.emit(Particle.SOUL_FIRE_FLAME, center, 28, .35, .7, .35, .025);
         sink.emit(Particle.END_ROD, center, 16, .3, .6, .3, .035);

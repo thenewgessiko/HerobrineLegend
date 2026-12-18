@@ -4,20 +4,22 @@ import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityHeadLook;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRotation;
 import org.bukkit.Location;
-import org.bukkit.Particle;
+import org.bukkit.NamespacedKey;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.Sound;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.*;
 import java.util.*;
 
-/** One global encounter. Only visual packets change mob orientation, never AI or ownership. */
+/** One global encounter. Temporary AI locks are marked for recovery on chunk load. */
 final class Possession {
     static final String KEY="possession.";
     static final Map<String,Object> DEFAULTS=Map.of("enabled",true,"min-fear",65,"max-fear",89,
-            "radius",16,"max-mobs",6,"duration-seconds",8,"particles",true,"sounds",true);
+            "radius",16,"duration-seconds",8,"particles",true,"sounds",true);
 
     static boolean install(ConfigurationSection c) {
-        boolean changed=false;
+        boolean changed=c.contains(KEY+"max-mobs");
+        if(changed) c.set(KEY+"max-mobs",null);
         for(var e:DEFAULTS.entrySet()) if(!c.contains(KEY+e.getKey())){
             c.set(KEY+e.getKey(),e.getValue());
             changed=true;
@@ -36,7 +38,7 @@ final class Possession {
             case "TADPOLE","AXOLOTL","TURTLE","DOLPHIN","SQUID","GLOW_SQUID","COD","SALMON","PUFFERFISH",
                  "TROPICAL_FISH","GUARDIAN","ELDER_GUARDIAN","NAUTILUS","ZOMBIE_NAUTILUS",
                  "HOGLIN","ZOGLIN","SKELETON_HORSE","ZOMBIE_HORSE","CAMEL_HUSK","RAVAGER" -> false;
-            case "VILLAGER","WANDERING_TRADER","IRON_GOLEM","SNOW_GOLEM","COPPER_GOLEM",
+            case "CAT","OCELOT","VILLAGER","WANDERING_TRADER","IRON_GOLEM","SNOW_GOLEM","COPPER_GOLEM",
                  "ALLAY","BAT","HAPPY_GHAST","STRIDER","FROG" -> true;
             default -> animal;
         };
@@ -48,10 +50,11 @@ final class Possession {
             && allowed(m.getType().name(),m instanceof Animals);
     }
 
-    private final List<Mob> mobs;
+    private static final NamespacedKey LOCK=new NamespacedKey("herobrinelegend","possession_ai");
+    private final Map<Mob,Float> mobs=new LinkedHashMap<>();
     private final int duration,range;
     final boolean sounds;
-    final boolean particles;
+    private final boolean particles;
     private int age;
 
     Possession(Player p,ConfigurationSection c) {
@@ -59,56 +62,108 @@ final class Possession {
         duration=20*Math.clamp(c.getInt(KEY+"duration-seconds",8),1,30);
         sounds=c.getBoolean(KEY+"sounds",true);
         particles=c.getBoolean(KEY+"particles",true);
-        Location origin=p.getLocation();
-        mobs=new ArrayList<>(p.getNearbyEntities(range,range,range).stream()
-            .filter(Mob.class::isInstance).map(Mob.class::cast).filter(Possession::eligible)
-            .filter(m->m.getLocation().distanceSquared(origin)<=range*range && p.hasLineOfSight(m))
-            .sorted(Comparator.comparingDouble(m->m.getLocation().distanceSquared(origin)))
-            .limit(Math.clamp(c.getInt(KEY+"max-mobs",6),1,16)).toList());
+        collect(p);
     }
 
     boolean empty(){return mobs.isEmpty();}
 
-    private static void look(Mob m,Location direction) {
+    private void collect(Player p) {
+        Location origin=p.getLocation();
+        for(Entity e:p.getNearbyEntities(range,range,range)) {
+            if(!(e instanceof Mob m) || mobs.containsKey(m) || !eligible(m)) continue;
+            Location at=m.getLocation();
+            if(at.distanceSquared(origin)>range*range) continue;
+            var delta=origin.toVector().subtract(at.toVector());
+            mobs.put(m,delta.lengthSquared()<.001 ? at.getYaw() : at.setDirection(delta).getYaw());
+        }
+    }
+
+    // Only mark mobs whose AI we actually disabled. Preserve pre-existing NoAI.
+    private static void freeze(Mob m) {
+        if(m.hasAI()){
+            m.getPersistentDataContainer().set(LOCK,PersistentDataType.BYTE,(byte)1);
+            m.setAI(false);
+        }
+        m.setVelocity(new org.bukkit.util.Vector());
+    }
+
+    private static void unlock(Mob m) {
+        var data=m.getPersistentDataContainer();
+        if(data.has(LOCK,PersistentDataType.BYTE)){
+            m.setAI(true);
+            data.remove(LOCK);
+        }
+    }
+
+    static void recover(Collection<? extends Entity> entities) {
+        for(Entity e:entities) if(e instanceof Mob m) restore(m);
+    }
+
+    private static void restore(Mob m) {
+        try { unlock(m); }
+        catch(RuntimeException failure){
+            org.bukkit.Bukkit.getLogger().warning("Possession restore failed for "+m.getUniqueId()+": "+failure);
+        }
+    }
+
+    void detach(Collection<? extends Entity> entities) {
+        for(Entity e:entities) if(e instanceof Mob m && mobs.remove(m)!=null) restore(m);
+    }
+
+    private static void look(Mob m,float body,Location direction) {
         var sender=PacketEvents.getAPI().getPlayerManager();
         for(Player viewer:m.getTrackedBy()){
             if(!viewer.isOnline() || !viewer.canSee(m)) continue;
             sender.sendPacket(viewer,new WrapperPlayServerEntityRotation(m.getEntityId(),
-                    direction.getYaw(),direction.getPitch(),m.isOnGround()));
+                    body,direction.getPitch(),m.isOnGround()));
             sender.sendPacket(viewer,new WrapperPlayServerEntityHeadLook(m.getEntityId(),direction.getYaw()));
         }
     }
 
+    static boolean largeSmoke(int tick) { return tick>=0 && tick<20 && tick%5==0; }
+    static boolean smallSmoke(int tick) { return tick>=0 && tick%6==0; }
+
+    void begin(Player p) { update(p); }
+
     boolean advance(Player p) {
         if(++age>=duration) return false;
-        if(age%2==0) return true;
-        Location eye=p.getEyeLocation();
-        for(var it=mobs.iterator();it.hasNext();){
-            Mob m=it.next();
-            if(!m.isValid() || m.isDead() || m.getWorld()!=p.getWorld()){ it.remove(); continue; }
-            Location head=m.getEyeLocation();
-            if(!eligible(m) || head.distanceSquared(eye)>(range+6)*(range+6)){
-                it.remove();
-                look(m,m.getLocation());
-                continue;
-            }
-            var delta=eye.toVector().subtract(head.toVector());
-            if(delta.lengthSquared()>.001) look(m,head.clone().setDirection(delta));
-            if(particles && age%6==1) m.getWorld().spawnParticle(Particle.SMOKE,head,4,.17,.12,.17,.005);
-        }
+        if(age%10==0) collect(p);
+        update(p);
         if(!empty() && sounds && age==duration-19)
-            p.playSound(mobs.getFirst().getLocation(),Sound.ENTITY_WARDEN_AMBIENT,.8f,.65f);
+            p.playSound(mobs.keySet().iterator().next().getLocation(),Sound.ENTITY_WARDEN_AMBIENT,.8f,.65f);
         return !empty();
     }
 
-    void release(boolean finale) {
-        for(Mob m:mobs) if(m.isValid() && !m.isDead()){
-            look(m,m.getLocation());
-            if(finale && particles){
-                Location head=m.getEyeLocation();
-                m.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME,head,10,.22,.2,.22,.02);
-                m.getWorld().spawnParticle(Particle.END_ROD,head,6,.22,.2,.22,.02);
+    private void update(Player p) {
+        Location eye=p.getEyeLocation(),origin=p.getLocation();
+        for(var it=mobs.entrySet().iterator();it.hasNext();){
+            var entry=it.next();
+            Mob m=entry.getKey();
+            if(!eligible(m) || m.getWorld()!=p.getWorld() || m.getLocation().distanceSquared(origin)>range*range){
+                it.remove();
+                restore(m);
+                if(m.isValid()) look(m,m.getLocation().getYaw(),m.getLocation());
+                continue;
             }
+            freeze(m);
+            Location head=m.getEyeLocation();
+            if(particles && smallSmoke(age))
+                m.getWorld().spawnParticle(org.bukkit.Particle.SMOKE,head,4,.17,.12,.17,.005);
+            if(particles && largeSmoke(age))
+                HerobrineController.possessionSmoke(m.getLocation().add(0,m.getHeight()*.5,0));
+            if(age%2!=0) continue;
+            var delta=eye.toVector().subtract(head.toVector());
+            if(delta.lengthSquared()>.001) look(m,entry.getValue(),head.clone().setDirection(delta));
+        }
+    }
+
+    void release(boolean finale) {
+        // Restore the entire group before sending any optional packets or effects.
+        for(Mob m:mobs.keySet()) restore(m);
+        for(Mob m:mobs.keySet()) if(m.isValid() && !m.isDead()){
+            Location loc=m.getLocation();
+            look(m,loc.getYaw(),loc);
+            if(finale && particles) HerobrineController.possessionFinale(loc.add(0,m.getHeight()*.5,0));
         }
         mobs.clear();
     }
