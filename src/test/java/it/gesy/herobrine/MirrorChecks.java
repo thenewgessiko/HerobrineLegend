@@ -62,6 +62,17 @@ public final class MirrorChecks {
         check(smoke==8 && smokeAt(320) && !smokeAt(360));
         var config = new org.bukkit.configuration.file.YamlConfiguration();
         config.load(new java.io.File("src/main/resources/config.yml"));
+        String smokeKey="herobrine.appearance.manifestation-smoke.duration-seconds";
+        for(int tick=0;tick<=END;tick++) {
+            check(HerobrineController.manifestationDue(config,false,tick)==(tick>0 && tick<=60 && tick%2==0));
+            check(HerobrineController.manifestationDue(config,true,tick)==(tick>0 && tick<=20 && tick%2==0));
+        }
+        config.set(smokeKey,0);
+        check(!HerobrineController.manifestationDue(config,false,2));
+        config.set(smokeKey,4);
+        check(HerobrineController.manifestationDue(config,false,80));
+        check(!HerobrineController.manifestationDue(config,false,82));
+        config.set(smokeKey,3);
         String uploadKey = "doppelganger.upload-to-mineskin";
         check(config.getBoolean(uploadKey) && !migrate(config));
         var existing = new org.bukkit.configuration.file.YamlConfiguration();

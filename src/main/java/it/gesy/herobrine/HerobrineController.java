@@ -477,7 +477,7 @@ public final class HerobrineController implements Listener {
                     + " client=" + clientProtocol + " skinIndex=" + skinIndex + " basic=" + basic + " eyesOnBase=true");
             mirror = new MirrorReplay(player,spawn,pair,basic,skinIndex,MirrorReplay.readDelay(plugin.getConfig()));
             showMirror(false);
-            horrorManager.onMirror(player);
+            horrorManager.onEncounter(player,false);
             plugin.getLogger().info("Doppelganger active: "+player.getName());
         } catch (RuntimeException failure) {
             abortMirror(failure);
@@ -560,6 +560,8 @@ public final class HerobrineController implements Listener {
             }
             if (!mirror.basicPackets && f.swing()) MirrorReplay.swing(npc,this::swingMainArm);
         }
+        // Follow the moving copy, but never broadcast this private manifestation.
+        emitManifestationSmoke();
         if (tick < MirrorReplay.STOP) return;
         mirror.pose(npc,false,false);
         if (tick == MirrorReplay.CORRUPT) target.playSound(npcLocation,Sound.AMBIENT_CAVE,1f,.75f);
@@ -918,31 +920,32 @@ public final class HerobrineController implements Listener {
         }
     }
 
+    static boolean manifestationDue(org.bukkit.configuration.ConfigurationSection config, boolean hunting, int tick) {
+        String key = hunting ? "hunting-duration-seconds" : "duration-seconds";
+        int seconds = config.getInt("herobrine.appearance.manifestation-smoke." + key, hunting ? 1 : 3);
+        return tick > 0 && tick % 2 == 0 && tick <= 20L * seconds;
+    }
+
     private void emitManifestationSmoke() {
         if (npcLocation == null || !plugin.getConfig().getBoolean("herobrine.appearance.manifestation-smoke.enabled", true)) return;
-        int duration = Math.max(0, plugin.getConfig().getInt("herobrine.appearance.manifestation-smoke.duration-seconds", 3)) * 20;
-        // Hunting smoke follows the moving NPC for the whole pursuit; stalking
-        // smoke lasts only the configured manifestation period.
         boolean hunting = mode == Mode.ATTACK_WINDUP || mode == Mode.ATTACKING;
-        if (hunting) duration = Math.max(0, plugin.getConfig().getInt(
-                "herobrine.appearance.manifestation-smoke.hunting-duration-seconds", 1)) * 20;
-        if (modeTicks > duration) return;
-        if (modeTicks % 2 != 0) return;
+        if (!manifestationDue(plugin.getConfig(),hunting,modeTicks)) return;
         World world = npcLocation.getWorld();
+        ParticleSink smoke = mode == Mode.MIRROR ? target::spawnParticle : world::spawnParticle;
         int around = Math.max(0, plugin.getConfig().getInt("herobrine.appearance.manifestation-smoke.around-herobrine-count", 2));
-        if (around > 0) world.spawnParticle(Particle.SMOKE, npcLocation.clone().add(0, 0.9, 0), around, 0.28, 0.65, 0.28, 0.003);
+        if (around > 0) smoke.emit(Particle.SMOKE, npcLocation.clone().add(0, 0.9, 0), around, 0.28, 0.65, 0.28, 0.003);
         int count = Math.max(0, plugin.getConfig().getInt("herobrine.appearance.manifestation-smoke.ground-particle-count", 65));
         double radius = Math.max(0, plugin.getConfig().getDouble("herobrine.appearance.manifestation-smoke.ground-radius", 5.0));
         java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
         for (int i = 0; i < count; i++) {
-            double x = npcLocation.getX() + rng.nextDouble(-radius, radius);
-            double z = npcLocation.getZ() + rng.nextDouble(-radius, radius);
+            double x = npcLocation.getX() + (radius > 0 ? rng.nextDouble(-radius, radius) : 0);
+            double z = npcLocation.getZ() + (radius > 0 ? rng.nextDouble(-radius, radius) : 0);
             Location point = new Location(world, x, npcLocation.getY() + 1.0, z);
             for (int depth = 0; depth < 5; depth++) {
                 Location floor = point.clone().subtract(0, depth, 0);
                 if (floor.clone().subtract(0, 0.25, 0).getBlock().getType().isSolid()
                         && floor.getBlock().isPassable()) {
-                    world.spawnParticle(Particle.SMOKE, floor.add(0, 0.12, 0), 1, 0.12, 0.06, 0.12, 0.002);
+                    smoke.emit(Particle.SMOKE, floor.add(0, 0.12, 0), 1, 0.12, 0.06, 0.12, 0.002);
                     break;
                 }
             }

@@ -60,10 +60,6 @@ public final class HorrorManager {
         nextHallucinationAt.clear();
     }
 
-    public void onMirror(Player player) {
-        if (state.isActive() && plugin.getConfig().getBoolean("horror.enabled",true)) addFear(player,5);
-    }
-
     public void onEncounter(Player player, boolean attacking) {
         if (!state.isActive() || !plugin.getConfig().getBoolean("horror.enabled", true)) return;
         // One appearance = one Fear event, even if an ambient sound is played.
