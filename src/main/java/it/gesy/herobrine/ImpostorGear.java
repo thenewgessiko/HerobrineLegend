@@ -105,30 +105,109 @@ final class ImpostorGear {
         }
     }
 
+    private static ItemStack fromSave(OfflineGear.Item item){
+        if(item==null) return new ItemStack(Material.AIR);
+        var type=Material.matchMaterial(item.id());
+        if(type==null || !type.isItem() || type.isAir()) return new ItemStack(Material.AIR);
+        var result=new ItemStack(type);
+        var meta=result.getItemMeta();
+        if(meta==null) return result;
+        if(item.glint()) meta.setEnchantmentGlintOverride(true);
+        if(meta instanceof LeatherArmorMeta leather && item.dye()>=0 && item.dye()<=0xffffff)
+            leather.setColor(org.bukkit.Color.fromRGB(item.dye()));
+        if(meta instanceof ArmorMeta armor && !item.trim().isBlank() && !item.pattern().isBlank()){
+            var mat=org.bukkit.NamespacedKey.fromString(item.trim());
+            var pat=org.bukkit.NamespacedKey.fromString(item.pattern());
+            if(mat!=null && pat!=null){
+                var material=org.bukkit.Registry.TRIM_MATERIAL.get(mat);
+                var pattern=org.bukkit.Registry.TRIM_PATTERN.get(pat);
+                if(material!=null && pattern!=null)
+                    armor.setTrim(new org.bukkit.inventory.meta.trim.ArmorTrim(material,pattern));
+            }
+        }
+        result.setItemMeta(meta);
+        return result;
+    }
+
+    static Snapshot convert(OfflineGear.Data data){
+        var items=data.items();
+        var gear=new MirrorReplay.Gear(fromSave(items.get(data.selected())),fromSave(items.get(-106)),
+                fromSave(items.get(103)),fromSave(items.get(102)),fromSave(items.get(101)),fromSave(items.get(100)));
+        var tools=new EnumMap<Tool,ItemStack>(Tool.class);
+        var slots=toolSlots(data.selected(),36,i->items.containsKey(i)?
+                Tool.item(items.get(i).id().toUpperCase(Locale.ROOT)):Tool.HAND);
+        slots.forEach((type,index)->tools.put(type,fromSave(items.get(index))));
+        return new Snapshot(gear,tools);
+    }
+
+    private java.util.concurrent.CompletableFuture<OfflineGear.Data> pending;
+
+    private void requestSave(String name){
+        if(!plugin.getConfig().getBoolean("impostor.offline-playerdata",true) || Bukkit.getWorlds().isEmpty()) return;
+        var world=Bukkit.getWorlds().getFirst().getWorldFolder().toPath();
+        var cache=java.nio.file.Path.of("usercache.json").toAbsolutePath();
+        boolean offline=!Bukkit.getOnlineMode();
+        var request=new java.util.concurrent.CompletableFuture<OfflineGear.Data>();
+        pending=request;
+        Bukkit.getScheduler().runTaskAsynchronously(plugin,()->{
+            if(request.isCancelled()) return;
+            try { request.complete(OfflineGear.find(world,cache,name,offline)); }
+            catch(Exception | LinkageError failure){ request.completeExceptionally(failure); }
+        });
+    }
+
+    private void invalidate(){
+        if(pending!=null) pending.cancel(false);
+        pending=null;
+    }
+
+    private void loadOffline(){
+        if(pending==null || !pending.isDone()) return;
+        var request=pending;
+        pending=null;
+        try{
+            var data=request.join();
+            if(data!=null) {
+                current=convert(data);
+                plugin.getLogger().info("Impostor gear for "+identity+" loaded from "+data.source().getFileName());
+                return;
+            }
+        } catch(RuntimeException | LinkageError error){
+            plugin.getLogger().warning("Player data unavailable for "+identity+": "+error);
+        }
+        if(current==null) plugin.getLogger().info("No saved gear found for "+identity+"; using skin only.");
+    }
+
     void remember(Player player){
         if(!plugin.getConfig().getBoolean("impostor.equipment",true)) return;
         try {
             Snapshot snapshot=Snapshot.capture(player);
-            if(player.getName().equalsIgnoreCase(identity)) current=snapshot;
+            if(player.getName().equalsIgnoreCase(identity)){ invalidate(); current=snapshot; }
             snapshot.encode().save(file(player.getName()));
         } catch(Exception e){
             plugin.getLogger().warning("Could not save visual gear for "+player.getName()+": "+e);
         }
     }
 
-    void clear(){ identity=null; current=null; shown=null; failed=false; }
+    void clear(){ invalidate(); identity=null; current=null; shown=null; failed=false; }
 
     void sync(Impostor event,PacketAvatar avatar,int tick,boolean newViewer){
         if(failed || !plugin.getConfig().getBoolean("impostor.equipment",true)) return;
         try {
             boolean first=identity==null;
             if(first) identity=event.name;
-            if(first || tick%10==0){
+            if(first || tick%10==0 || pending!=null && pending.isDone()){
                 Player source=Bukkit.getPlayerExact(identity);
-                if(source!=null && source.isOnline() && identity.equalsIgnoreCase(source.getName()))
+                if(source!=null && source.isOnline() && identity.equalsIgnoreCase(source.getName())){
+                    invalidate();
                     current=Snapshot.capture(source);
-                else if(first) current=Snapshot.read(file(identity));
+                } else if(first) {
+                    try { current=Snapshot.read(file(identity)); }
+                    catch(Exception bad){ plugin.getLogger().warning("Invalid equipment snapshot for "+identity); }
+                    requestSave(identity);
+                }
             }
+            loadOffline();
             if(current==null) return;
             var display=current.display(event.work==null?null:event.work.tool());
             if(newViewer || !display.equals(shown)){

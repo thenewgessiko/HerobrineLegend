@@ -11,6 +11,10 @@ final class Impostor {
         "sounds",true,"particles",true,"equipment",true);
     static boolean install(ConfigurationSection c) {
         boolean changed=false;
+        if(!c.contains("impostor.offline-playerdata")){
+            c.set("impostor.offline-playerdata",true);
+            changed=true;
+        }
         for(var e:DEFAULTS.entrySet()) if(!c.contains("impostor."+e.getKey())){
             c.set("impostor."+e.getKey(),e.getValue());
             changed=true;

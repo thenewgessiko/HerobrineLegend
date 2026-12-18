@@ -14,6 +14,8 @@ impostor:
   nametag: true
   # Live hands and armor, last known visuals on quit, inventory tools selected for the visible block.
   equipment: true
+  # Read existing offline saves asynchronously, retaining local snapshots as fallback.
+  offline-playerdata: true
   damage: 1.0
   effects-seconds: 3
   lightning: true
