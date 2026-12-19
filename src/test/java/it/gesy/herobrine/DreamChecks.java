@@ -11,6 +11,11 @@ import static it.gesy.herobrine.DreamClock.seconds;
 public final class DreamChecks {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
+        // The build API still exposes this method, but the 26.3 runtime does not.
+        try(var in=Limbo.class.getResourceAsStream("Limbo.class")){
+            var bytecode=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1);
+            check(!bytecode.contains("keepSpawnInMemory") && bytecode.contains("createWorld"));
+        }
         var c=new YamlConfiguration();
         c.load(new File("src/main/resources/config.yml"));
         check(!DreamClock.install(c));

@@ -51,7 +51,7 @@ final class Limbo {
         if(!known && (existing!=null || Files.exists(Bukkit.getWorldContainer().toPath().resolve(name))))
             throw new IOException("Refusing to use an existing unowned world: "+name);
         World w=existing!=null?existing:new WorldCreator(name).environment(World.Environment.NETHER)
-                .generator(new VoidGenerator()).generateStructures(false).keepSpawnInMemory(false).createWorld();
+                .generator(new VoidGenerator()).generateStructures(false).createWorld();
         if(w==null || w.getEnvironment()!=World.Environment.NETHER || w==Bukkit.getWorlds().getFirst())
             throw new IOException("Could not create separate Nether environment");
         if(known && !Files.readString(marker).equals(w.getUID().toString()))
