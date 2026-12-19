@@ -15,6 +15,8 @@ public final class DreamChecks {
         try(var in=Limbo.class.getResourceAsStream("Limbo.class")){
             var bytecode=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1);
             check(!bytecode.contains("keepSpawnInMemory") && bytecode.contains("createWorld"));
+            for(String forbidden:new String[]{"setTime","setFullTime","getTime","getFullTime","doDaylightCycle"})
+                check(!bytecode.contains(forbidden));
         }
         var c=new YamlConfiguration();
         c.load(new File("src/main/resources/config.yml"));

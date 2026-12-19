@@ -61,9 +61,9 @@ final class Limbo {
         rule(w,"doMobSpawning","false");
         rule(w,"doFireTick","false");
         rule(w,"randomTickSpeed","0");
-        rule(w,"doDaylightCycle","false");
-        w.setTime(18000);
+        // The Nether environment supplies the atmosphere. It has no writable world clock.
         world=w;
+        plugin.getLogger().info("Limbo ready: "+name+" ("+(known?"reopened":"created")+")");
         try(var stream=Files.newDirectoryStream(folder,w.getUID()+"-*.area")){
             for(Path path:stream){
                 String[] parts=Files.readString(path).split(",");

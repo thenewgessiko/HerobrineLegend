@@ -96,7 +96,7 @@ final class Nightmares implements Listener {
     @EventHandler public void leave(PlayerBedLeaveEvent e){
         Session s=sessions.get(e.getPlayer().getUniqueId());
         if(s!=null && !s.waking && System.nanoTime()-s.created<seconds(4)
-                && e.getPlayer().getWorld().getTime()>12541)s.cancel=true;
+                && e.getPlayer().getWorld()==s.bed.getWorld() && s.bed.getWorld().getTime()>12541)s.cancel=true;
     }
     private Path file(Player p){return returns.resolve(p.getUniqueId()+".yml");}
     private void remember(Player p,Location at)throws Exception{
@@ -315,7 +315,7 @@ final class Nightmares implements Listener {
                 if(p.isOnline()){
                     rise();
                     clearBlackout();
-                    if(kind!=LIMBO)p.setPlayerTime(oldTime,relative);
+                    if(kind!=LIMBO && p.getWorld()==bed.getWorld())p.setPlayerTime(oldTime,relative);
                     if(transferred){
                         p.setFallDistance(0);p.setRemainingAir(oldAir);p.setFireTicks(oldFire);
                     }
