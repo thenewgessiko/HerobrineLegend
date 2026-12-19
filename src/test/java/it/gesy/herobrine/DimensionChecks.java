@@ -88,6 +88,41 @@ public class DimensionChecks {
             try{RegionCopy.copy(src,dest,"demo",()->true);throw new AssertionError();}catch(InterruptedIOException ok){}
             check(RegionCopy.list(src).size()==3);
             for(Path file:RegionCopy.list(src))check(Arrays.equals(data,Files.readAllBytes(file)));
+            // Force a real append while the first region is being read.
+            Path busy=Files.createDirectory(tmp.resolve("busy"));
+            Path hot=Files.write(busy.resolve("r.-3.7.mca"),data);
+            Path part=dest.resolve(".copy-part");
+            boolean[] changed={false};
+            var recovered=RegionCopy.copy(busy,dest,"demo",()->{
+                if(!changed[0] && Files.exists(part)){
+                    try{Files.write(hot,data,StandardOpenOption.APPEND);}
+                    catch(IOException e){throw new UncheckedIOException(e);}
+                    changed[0]=true;
+                }
+                return false;
+            });
+            check(changed[0] && recovered.retries()==1 && recovered.bytes()==2*data.length);
+            check(Files.mismatch(hot,dest.resolve(hot.getFileName()))==-1 && !Files.exists(part));
+            RegionCopy.clear(dest,"demo");
+            // Cancellation while a staging file exists must never publish a partial copy.
+            try{RegionCopy.copy(busy,dest,"demo",()->Files.exists(part));throw new AssertionError();}
+            catch(InterruptedIOException ok){}
+            check(!Files.exists(part) && !Files.exists(dest.resolve(hot.getFileName())));
+            // A same-size edit with a changed timestamp is also deferred. Cancel in backoff.
+            changed[0]=false;
+            try{
+                RegionCopy.copy(busy,dest,"demo",()->{
+                    if(!changed[0] && Files.exists(part)){
+                        try{Files.setLastModifiedTime(hot,java.nio.file.attribute.FileTime.fromMillis(1234567890000L));}
+                        catch(IOException err){throw new UncheckedIOException(err);}
+                        changed[0]=true;
+                    }
+                    return changed[0] && !Files.exists(part);
+                });
+                throw new AssertionError();
+            }catch(InterruptedIOException ok){}
+            check(changed[0] && !Files.exists(part) && !Files.exists(dest.resolve(hot.getFileName())));
+            System.out.println("PASS: active region append, delayed retry, exact bytes, cancellation during write and backoff");
         }finally{
             try(var stream=Files.walk(tmp)){for(Path p:stream.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }

@@ -14,6 +14,7 @@ final class LimboStandby<T> {
         return available==null || now-last>=TimeUnit.MINUTES.toNanos(Math.max(1,minutes));
     }
     void begin(T copy,long now){building=copy;last=now;backoff=false;}
+    boolean hasReady(){return available!=null;}
     T building(){return building;}
     boolean expired(long now,int timeout){return building!=null && now-last>=TimeUnit.SECONDS.toNanos(timeout);}
     void failed(long now){building=null;last=now;backoff=true;}

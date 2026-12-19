@@ -11,7 +11,31 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 final class RegionCopy {
     static final Pattern FILE=Pattern.compile("(r\\.-?\\d+\\.-?\\d+\\.mca|c\\.-?\\d+\\.-?\\d+\\.mcc)");
     static final String OWNER=".herobrinelegend-snapshot";
-    record Result(int files,long bytes){}
+    record Result(int files,long bytes,int retries){}
+    private static void check(java.util.function.BooleanSupplier abort)throws InterruptedIOException{
+        if(abort.getAsBoolean() || Thread.currentThread().isInterrupted())
+            throw new InterruptedIOException("Snapshot cancelled");
+    }
+    private static void pause(int millis,java.util.function.BooleanSupplier abort)throws InterruptedIOException{
+        // Only the asynchronous region worker waits. Check cancellation every 50 ms.
+        for(int left=millis;left>0;left-=50){
+            check(abort);
+            try{Thread.sleep(Math.min(left,50));}
+            catch(InterruptedException ex){
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("Snapshot interrupted");
+            }
+        }
+    }
+    private static BasicFileAttributes stat(Path file)throws IOException{
+        var attr=Files.readAttributes(file,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!attr.isRegularFile())throw new IOException("Invalid region file "+file);
+        return attr;
+    }
+    private static boolean same(BasicFileAttributes a,BasicFileAttributes b){
+        return a.size()==b.size() && a.lastModifiedTime().equals(b.lastModifiedTime())
+                && Objects.equals(a.fileKey(),b.fileKey());
+    }
     static Path source(Path dir) throws IOException {
         for(Path candidate:List.of(dir.resolve("dimensions/minecraft/overworld/region"),dir.resolve("region")))
             if(Files.isDirectory(candidate,NOFOLLOW_LINKS))return candidate.toRealPath();
@@ -53,30 +77,54 @@ final class RegionCopy {
             throw new IOException("Insufficient space for "+total+" bytes plus 512 MiB reserve");
         var part=dest.resolve(".copy-part");
         byte[] buffer=new byte[256*1024];
-        for(Path f:files){
-            Path to=dest.resolve(f.getFileName());
-            for(int attempt=0;;attempt++){
-                if(abort.getAsBoolean())throw new InterruptedIOException("Snapshot cancelled");
-                var before=Files.readAttributes(f,BasicFileAttributes.class,NOFOLLOW_LINKS);
-                if(f.toString().endsWith(".mca") && before.size()!=0 && before.size()<8192)
-                    throw new IOException("Invalid region header "+f);
-                try(var in=Files.newInputStream(f,NOFOLLOW_LINKS);
-                    var out=Files.newOutputStream(part,StandardOpenOption.CREATE_NEW)){
-                    for(int n;(n=in.read(buffer))!=-1;){
-                        if(abort.getAsBoolean())throw new InterruptedIOException("Snapshot cancelled");
-                        out.write(buffer,0,n);
+        var pending=new ArrayList<>(files);
+        int retries=0;
+        long written=0;
+        // A busy file goes to the next pass. Successful files stay in the private staging world.
+        for(int pass=0;!pending.isEmpty();pass++){
+            var probes=new HashMap<Path,BasicFileAttributes>();
+            if(pass>0){
+                if(pass>12)throw new IOException("Regions still busy after 12 delayed retries: "+pending.size()
+                        +" (first: "+pending.getFirst().getFileName()+")");
+                pause(Math.min(4000,250<<Math.min(pass-1,4))-150,abort);
+                for(Path f:pending){check(abort);probes.put(f,stat(f));}
+                pause(150,abort);
+            }
+            for(var it=pending.iterator();it.hasNext();){
+                check(abort);
+                Path f=it.next();
+                var before=stat(f);
+                if(pass>0){
+                    retries++;
+                    if(!same(probes.get(f),before))continue;
+                }
+                if(f.toString().endsWith(".mca") && before.size()!=0 && before.size()<8192)continue;
+                boolean ownPart=false;
+                try{
+                    try(var in=Files.newInputStream(f,NOFOLLOW_LINKS);
+                        var out=Files.newOutputStream(part,StandardOpenOption.CREATE_NEW)){
+                        ownPart=true;
+                        long remaining=before.size();
+                        while(remaining>0){
+                            check(abort);
+                            int n=in.read(buffer,0,(int)Math.min(buffer.length,remaining));
+                            if(n<0)break;
+                            out.write(buffer,0,n);
+                            remaining-=n;
+                        }
                     }
+                    check(abort);
+                    if(!same(before,stat(f)) || Files.size(part)!=before.size())continue;
+                    Files.move(part,dest.resolve(f.getFileName()));
+                    ownPart=false;
+                    it.remove();
+                    written=Math.addExact(written,before.size());
+                }finally{
+                    if(ownPart)Files.deleteIfExists(part);
                 }
-                var after=Files.readAttributes(f,BasicFileAttributes.class,NOFOLLOW_LINKS);
-                if(before.lastModifiedTime().equals(after.lastModifiedTime()) && before.size()==after.size()
-                        && after.size()==Files.size(part) && Objects.equals(before.fileKey(),after.fileKey())){
-                    Files.move(part,to);
-                    break;
-                }
-                Files.delete(part);
-                if(attempt>=3)throw new IOException("Region kept changing: "+f.getFileName());
             }
         }
-        return new Result(files.size(),total);
+        check(abort);
+        return new Result(files.size(),written,retries);
     }
 }

@@ -100,7 +100,8 @@ final class Limbo {
                     standby.expired(now,Math.clamp(config.getInt(DreamClock.L+"copy-timeout-seconds",600),30,3600))){
                 pending.release();
                 standby.failed(now);
-                plugin.getLogger().warning("Limbo refresh failed or timed out. Keeping any previous ready copy.");
+                plugin.getLogger().warning("Limbo refresh failed or timed out. "+
+                        (standby.hasReady()?"Keeping previous ready copy.":"No previous ready copy.")+" Retry in 60s while active.");
             }
         }
         // Do not start background saves during private sessions or while their files are being removed.
@@ -114,7 +115,7 @@ final class Limbo {
     }
     Area allocate(Location head)throws IOException{
         Area a=origin==head.getWorld()?standby.take():null;
-        if(a==null)return fresh(head);
+        if(a==null || a.failed || a.cleaning)return fresh(head);
         a.claimed=true;
         a.preloaded=true;
         a.source=head.clone();
@@ -147,7 +148,7 @@ final class Limbo {
                 }else if(!a.ready && a.job!=null){
                     var result=a.job.join();
                     a.open();
-                    plugin.getLogger().info("Limbo ready: "+a.name+" ("+result.files()+" region files, "+result.bytes()+" bytes)");
+                    plugin.getLogger().info("Limbo ready: "+a.name+" ("+result.files()+" region files, "+result.bytes()+" bytes, "+result.retries()+" region retries)");
                     a.ready=true;
                 }
             }catch(Exception|LinkageError e){
