@@ -24,7 +24,8 @@ nightmares:
     max-fear: 169
     duration-seconds: 120
     world-name: herobrine_limbo
-    copy-radius: 64
+    # Full disk copy of generated terrain, separate from the playable countdown.
+    copy-timeout-seconds: 600
     stabilization-seconds: 2
     preparation-timeout-seconds: 30
     nether-sounds: true
@@ -70,7 +71,7 @@ possession:
 
 engine:
   type: PACKETEVENTS
-  # Packet-only mannequins on matching 26.2/26.3 clients and servers. False restores player NPCs.
+  # True requires a mannequin on matching 26.2/26.3 protocols. No silent player NPC fallback.
   virtual-mannequins: true
   skins:
     herobrine:
@@ -166,7 +167,9 @@ horror:
 # HerobrineLegend 0.3.1
 # Danno espresso in punti vita: 4.0 = 2 cuori completi.
 herobrine:
-  blacklisted-worlds: [world_the_end, world_nether]
+  # The altar world, Nether and End share one encounter schedule. Exclude worlds by name.
+  dimension-policy-version: 1
+  blacklisted-worlds: []
   always-awake:
     enabled: false
     world: world

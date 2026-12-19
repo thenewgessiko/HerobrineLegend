@@ -23,6 +23,13 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             "0", "5", "25", "30", "40", "50", "65", "70", "75", "80", "85", "90", "95", "100", "110", "115", "120", "125", "130", "135", "140", "145", "170", "190", "195", "199", "200"));
     private Nightmares nightmares;
     boolean dreaming(Player p){return nightmares!=null && nightmares.contains(p);}
+    boolean encounterWorld(org.bukkit.World w,org.bukkit.World anchor){
+        if(w==null || anchor==null)return false;
+        boolean privateWorld=(nightmares!=null && nightmares.isLimbo(w))
+                || w.getName().equalsIgnoreCase(getConfig().getString(DreamClock.L+"world-name","herobrine_limbo"));
+        boolean excluded=getConfig().getStringList(EncounterWorlds.LIST).stream().anyMatch(w.getName()::equalsIgnoreCase);
+        return EncounterWorlds.allowed(w==anchor,w.getEnvironment(),privateWorld,excluded);
+    }
     private RitualManager ritualManager;
     private HorrorManager horrorManager;
     private EncounterState encounterState;
@@ -40,6 +47,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             changed |= Possession.install(current);
             changed |= Impostor.install(current);
             changed |= DreamClock.install(current);
+            changed |= EncounterWorlds.install(current);
             if (!current.contains(PacketAvatar.ENABLED)) {
                 current.set(PacketAvatar.ENABLED,true);
                 changed=true;
@@ -100,7 +108,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.5-dev17 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev18 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }

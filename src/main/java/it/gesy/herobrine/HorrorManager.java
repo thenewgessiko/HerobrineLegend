@@ -88,7 +88,7 @@ public final class HorrorManager {
         int audioInterval = Math.max(1, plugin.getConfig().getInt("soundscape.ambient.interval-seconds", 15));
         int hallucinationInterval = Math.max(1, plugin.getConfig().getInt("horror.hallucinations.interval-seconds", 15));
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
+            if (plugin.dreaming(player) || !plugin.encounterWorld(player.getWorld(),anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) continue;
             // Independent ambience/hallucinations only in the pre-stalking phase.
             // No autonomous sounds or Fear increments during stalking/hunting.

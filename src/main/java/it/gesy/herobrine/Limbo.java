@@ -1,20 +1,21 @@
 package it.gesy.herobrine;
 
 import org.bukkit.*;
-import org.bukkit.block.data.BlockData;
 import org.bukkit.generator.ChunkGenerator;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 import java.io.IOException;
 
-/** Plugin-owned empty dimension. Only areas reserved here may be cleared. */
+/** One reusable, isolated world shell per concurrent dream. No region writes while loaded. */
 final class Limbo {
-    static final int FLOOR=64, BELOW=12, HEIGHT=40;
     private final HerobrineLegendPlugin plugin;
     private final Path folder;
     private final Map<Integer,Area> areas=new HashMap<>();
-    private int turn;
-    World world;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{
+        Thread t=new Thread(r,"Herobrine-Limbo-copy");t.setDaemon(true);return t;
+    });
+    private String prefix;
     Limbo(HerobrineLegendPlugin plugin){
         this.plugin=plugin;
         folder=plugin.getDataFolder().toPath().resolve("limbo");
@@ -28,169 +29,152 @@ final class Limbo {
         @Override public boolean shouldGenerateMobs(){return false;}
         @Override public boolean shouldGenerateStructures(){return false;}
     }
-    void resumeCleanup(){
-        String name=plugin.getConfig().getString(DreamClock.L+"world-name","herobrine_limbo");
-        if(!name.matches("[a-zA-Z0-9_-]{1,48}") || !Files.isRegularFile(folder.resolve("owner-"+name)))return;
-        try(var pending=Files.newDirectoryStream(folder,"*.area")){
-            if(pending.iterator().hasNext())open();
-        }catch(Exception|LinkageError e){plugin.getLogger().warning("Pending Limbo cleanup: "+e);}
+    boolean owns(World w){
+        return w!=null && prefix!=null && w.getName().startsWith(prefix);
     }
-    private void rule(World w,String key,String value){
-        try{
-            if(!w.setGameRuleValue(key,value))plugin.getLogger().fine("Unsupported Limbo rule: "+key);
-        }catch(IllegalArgumentException ignored){}
-    }
-    void open() throws IOException {
-        if(world!=null) return;
-        String name=plugin.getConfig().getString(DreamClock.L+"world-name","herobrine_limbo");
-        if(!name.matches("[a-zA-Z0-9_-]{1,48}")) throw new IOException("Invalid limbo world name");
+    private void init()throws IOException{
+        if(prefix!=null)return;
         Files.createDirectories(folder);
-        Path marker=folder.resolve("owner-"+name);
-        World existing=Bukkit.getWorld(name);
-        boolean known=Files.isRegularFile(marker);
-        if(!known && (existing!=null || Files.exists(Bukkit.getWorldContainer().toPath().resolve(name))))
-            throw new IOException("Refusing to use an existing unowned world: "+name);
-        World w=existing!=null?existing:new WorldCreator(name).environment(World.Environment.NETHER)
-                .generator(new VoidGenerator()).generateStructures(false).createWorld();
-        if(w==null || w.getEnvironment()!=World.Environment.NETHER || w==Bukkit.getWorlds().getFirst())
-            throw new IOException("Could not create separate Nether environment");
-        if(known && !Files.readString(marker).equals(w.getUID().toString()))
-            throw new IOException("Limbo world ID mismatch");
-        if(!known) Files.writeString(marker,w.getUID().toString(),StandardOpenOption.CREATE_NEW);
-        w.setAutoSave(false);
-        rule(w,"doMobSpawning","false");
-        rule(w,"doFireTick","false");
-        rule(w,"randomTickSpeed","0");
-        // The Nether environment supplies the atmosphere. It has no writable world clock.
-        world=w;
-        plugin.getLogger().info("Limbo ready: "+name+" ("+(known?"reopened":"created")+")");
-        try(var stream=Files.newDirectoryStream(folder,w.getUID()+"-*.area")){
-            for(Path path:stream){
-                String[] parts=Files.readString(path).split(",");
-                int slot=Integer.parseInt(parts[0]),radius=Integer.parseInt(parts[1]);
-                if(slot<1 || slot>20000 || radius<8 || radius>64 || !path.equals(mark(slot))) continue;
-                Area orphan=new Area(slot,radius,null);
-                orphan.release();
-                areas.put(slot,orphan);
+        String name=plugin.getConfig().getString(DreamClock.L+"world-name","herobrine_limbo");
+        if(!name.matches("[a-z0-9_-]{1,48}"))throw new IOException("Invalid limbo world name");
+        Path id=folder.resolve("full-id");
+        if(!Files.exists(id))Files.writeString(id,UUID.randomUUID().toString(),StandardOpenOption.CREATE_NEW);
+        prefix=name+"_full_"+UUID.fromString(Files.readString(id)).toString().substring(0,12)+"_";
+    }
+    private void checkDetached(Path dest)throws IOException{
+        for(World active:Bukkit.getWorlds()){
+            Path base=active.getWorldFolder().toPath();
+            for(Path region:List.of(base.resolve("region"),base.resolve("dimensions/minecraft/overworld/region"))){
+                if(Files.exists(region) && Files.isSameFile(region,dest))throw new IOException("Refusing to edit a loaded world");
             }
         }
     }
-    private Path mark(int slot){return folder.resolve(world.getUID()+"-"+slot+".area");}
-    Area allocate(Location head)throws IOException {
-        open();
+    void resumeCleanup(){
+        try{
+            init();
+            try(var entries=Files.newDirectoryStream(folder,prefix+"*.owner")){
+                for(var path:entries){
+                    String key=path.getFileName().toString().replace(".owner","");
+                    if(Bukkit.getWorld(key)!=null)continue;
+                    var info=Files.readAllLines(path);
+                    if(info.size()!=2)continue;
+                    var dir=Path.of(info.get(1)).toRealPath();
+                    if(!dir.getFileName().toString().equals(key))continue;
+                    checkDetached(dir.resolve("region"));
+                    RegionCopy.clear(dir.resolve("region"),UUID.fromString(info.get(0)).toString());
+                }
+            }
+        }catch(Exception e){plugin.getLogger().warning("Limbo recovery: "+e);}
+    }
+    Area allocate(Location head)throws IOException{
+        init();
         int slot=1;
-        while(areas.containsKey(slot)) slot++;
-        int radius=Math.clamp(plugin.getConfig().getInt(DreamClock.L+"copy-radius",64),8,64);
-        Area a=new Area(slot,radius,head.clone());
-        Files.writeString(mark(slot),slot+","+radius,StandardOpenOption.CREATE_NEW);
+        while(areas.containsKey(slot))slot++;
+        var a=new Area(slot,head.clone());
         areas.put(slot,a);
-        return a;
+        try{a.begin();return a;}
+        catch(Exception|LinkageError e){a.release();throw e;}
     }
     void tick(){
-        if(areas.isEmpty())return;
-        var jobs=areas.values().stream().filter(a->a.cleaning || !a.ready).toList();
-        if(jobs.isEmpty())return;
-        long end=System.nanoTime()+5_000_000L;
-        for(int i=0;i<jobs.size();i++){
-            var a=jobs.get(Math.floorMod(turn++,jobs.size()));
-            try {
-                if(a.cleaning && world.getPlayers().stream().anyMatch(p->Math.abs(p.getLocation().getX()-a.cx)<a.radius+2))continue;
-                if(a.step(Math.min(end,System.nanoTime()+Math.max(500000L,5000000L/jobs.size())))){
-                    if(a.cleaning){
-                        a.unpin();
-                        Files.deleteIfExists(mark(a.slot));
-                        areas.remove(a.slot);
-                    } else a.ready=true;
+        for(Area a:List.copyOf(areas.values())){
+            if(a.job!=null && !a.job.isDone())continue;
+            try{
+                if(a.cleaning){
+                    if(a.world!=null && (!a.world.getPlayers().isEmpty() || !Bukkit.unloadWorld(a.world,false)))continue;
+                    a.world=null;
+                    if(a.marked){checkDetached(a.dest);RegionCopy.clear(a.dest,a.token);}
+                    areas.remove(a.slot);
+                }else if(!a.ready && a.job!=null){
+                    var result=a.job.join();
+                    a.open();
+                    plugin.getLogger().info("Limbo ready: "+a.name+" ("+result.files()+" region files, "+result.bytes()+" bytes)");
+                    a.ready=true;
                 }
-            }catch(Exception e){
-                plugin.getLogger().warning("Limbo area "+a.slot+" failed: "+e);
-                if(a.cleaning){a.unpin();a.ready=true;a.cleaning=false;}
+            }catch(Exception|LinkageError e){
+                plugin.getLogger().warning("Limbo "+a.name+": "+e);
+                if(a.cleaning){a.marked=false;areas.remove(a.slot);}
                 else {a.failed=true;a.release();}
             }
-            if(System.nanoTime()>=end)break;
         }
     }
     void close(){
-        for(Area a:areas.values()) a.unpin();
-        if(world!=null && world.getPlayers().isEmpty()) Bukkit.unloadWorld(world,false);
+        for(Area a:areas.values())a.release();
+        worker.shutdown();
+        tick();
     }
     final class Area {
-        final int slot,radius,cx,size;
+        final int slot;
+        final String name;
         final Location source;
-        final Map<Long,Chunk> pinned=new HashMap<>();
-        final Map<Long,ChunkSnapshot> snapshots=new HashMap<>();
-        boolean ready,cleaning,failed;
-        int cursor,limit;
-        Area(int slot,int radius,Location head){
-            this.slot=slot; this.radius=radius; this.source=head; cx=slot*1024; size=radius*2;
-            limit=size*size*HEIGHT;
+        World world;
+        String token;
+        Path dest;
+        boolean marked,ready,failed;
+        volatile boolean cleaning;
+        CompletableFuture<RegionCopy.Result> job;
+        Area(int slot,Location head){this.slot=slot;source=head;name=prefix+slot;}
+        private World load()throws IOException{
+            if(Bukkit.getWorld(name)!=null)throw new IOException("World already loaded: "+name);
+            World w=new WorldCreator(name).environment(World.Environment.NORMAL)
+                    .generator(new VoidGenerator()).generateStructures(false).createWorld();
+            if(w==null || w==source.getWorld() || w==Bukkit.getWorlds().getFirst()
+                    || !name.equals(w.getName()) || w.getEnvironment()!=World.Environment.NORMAL)
+                throw new IOException("Invalid dream world");
+            return w;
         }
-        Location bed(){return new Location(world,cx+.5,FLOOR,.5);}
-        boolean contains(Location pos){
-            return pos.getWorld()==world && Math.abs(pos.getX()-cx)<radius-1 && Math.abs(pos.getZ())<radius-1
-                    && pos.getY()>FLOOR-BELOW && pos.getY()<FLOOR+HEIGHT-BELOW-1;
-        }
-        void release(){
-            if(cleaning)return;
-            cleaning=true;
-            ready=false;
-            snapshots.clear();
-            if(source!=null) limit=Math.min(limit,cursor+1);
-            cursor=0;
-        }
-        void unpin(){
-            for(Chunk c:pinned.values())c.removePluginChunkTicket(plugin);
-            pinned.clear();
-        }
-        boolean step(long end){
-            // Column major, each chunk snapshot contains block states only.
-            while(cursor<limit){
-                int column=cursor/HEIGHT, dx=column%size-radius,dz=column/size-radius;
-                int x=cx+dx,z=dz;
-                long destKey=((long)(x>>4)<<32)^((z>>4)&0xffffffffL);
-                if(!pinned.containsKey(destKey)){
-                    Chunk dest=world.getChunkAt(x>>4,z>>4);
-                    dest.addPluginChunkTicket(plugin);
-                    pinned.put(destKey,dest);
-                }
-                ChunkSnapshot snap=null;
-                int sx=0,sz=0;
-                if(!cleaning){
-                    sx=source.getBlockX()+dx;sz=source.getBlockZ()+dz;
-                    long key=((long)(sx>>4)<<32)^((sz>>4)&0xffffffffL);
-                    snap=snapshots.get(key);
-                    if(snap==null){
-                        var c=source.getWorld().getChunkAt(sx>>4,sz>>4,false);
-                        if(c!=null && c.isLoaded())snap=c.getChunkSnapshot(false,false,false);
-                        if(snap==null) throw new IllegalStateException("Missing source chunk");
-                        snapshots.put(key,snap);
-                    }
-                }
-                int stop=Math.min(limit,(column+1)*HEIGHT);
-                while(cursor<stop){
-                    int dy=cursor%HEIGHT-BELOW;
-                    int y=FLOOR+dy;
-                    if(cleaning){
-                        var b=world.getBlockAt(x,y,z);
-                        if(!b.isEmpty())b.setType(Material.AIR,false);
-                    } else {
-                        int sy=source.getBlockY()+dy;
-                        if(sy>=source.getWorld().getMinHeight() && sy<source.getWorld().getMaxHeight()){
-                            Material mat=snap.getBlockType(sx&15,sy,sz&15);
-                            if(!mat.isAir() && mat!=Material.END_PORTAL && mat!=Material.END_GATEWAY
-                                    && mat!=Material.NETHER_PORTAL && mat!=Material.SPAWNER
-                                    && mat!=Material.TRIAL_SPAWNER && mat!=Material.VAULT){
-                                BlockData data=snap.getBlockData(sx&15,sy,sz&15);
-                                world.getBlockAt(x,y,z).setBlockData(data,false);
-                            }
-                        }
-                    }
-                    cursor++;
-                }
-                if(System.nanoTime()>=end) break;
+        void begin()throws IOException{
+            World original=source.getWorld();
+            Path record=folder.resolve(name+".owner");
+            if(Bukkit.getWorld(name)!=null)throw new IOException("Occupied world "+name);
+            if(!Files.exists(record)){
+                if(Files.exists(Bukkit.getWorldContainer().toPath().resolve(name)))throw new IOException("Unowned world "+name);
+                world=load();
+                Path base=world.getWorldFolder().toPath().toRealPath();
+                if(!base.getFileName().toString().equals(name) || base.equals(original.getWorldFolder().toPath().toRealPath()))
+                    throw new IOException("Unsafe world path "+base);
+                token=world.getUID().toString();
+                if(!Bukkit.unloadWorld(world,false))throw new IOException("Failed to unload new Limbo");
+                world=null;
+                dest=base.resolve("region");
+                Files.createDirectories(dest);
+                if(Files.isSymbolicLink(dest))throw new IOException("Linked region directory");
+                Files.writeString(dest.resolve(RegionCopy.OWNER),token,StandardOpenOption.CREATE_NEW);
+                Files.writeString(record,token+"\n"+base,StandardOpenOption.CREATE_NEW);
+            }else{
+                var lines=Files.readAllLines(record);
+                token=UUID.fromString(lines.getFirst()).toString();
+                var base=Path.of(lines.get(1)).toRealPath();
+                if(!base.getFileName().toString().equals(name))throw new IOException("Unexpected region path");
+                dest=base.resolve("region");
             }
-            if(cursor>=limit){snapshots.clear();return true;}
-            return false;
+            Path src=RegionCopy.source(original.getWorldFolder().toPath());
+            checkDetached(dest);
+            if(Files.isSameFile(src,dest))throw new IOException("Source matches destination");
+            RegionCopy.clear(dest,token);
+            marked=true;
+            original.save();
+            plugin.getLogger().info("Preparing full Limbo snapshot "+name);
+            job=CompletableFuture.supplyAsync(()->{
+                try{return RegionCopy.copy(src,dest,token,()->cleaning);}
+                catch(IOException e){throw new CompletionException(e);}
+            },worker);
         }
+        void open()throws IOException{
+            world=load();
+            if(!world.getUID().toString().equals(token) || !Files.isSameFile(world.getWorldFolder().toPath().resolve("region"),dest))
+                throw new IOException("Limbo world changed");
+            world.setAutoSave(false);
+            for(String key:List.of("doMobSpawning","doFireTick","commandBlocksEnabled","doWeatherCycle"))
+                try{world.setGameRuleValue(key,"false");}catch(IllegalArgumentException ignored){}
+            try{world.setGameRuleValue("randomTickSpeed","0");}catch(IllegalArgumentException ignored){}
+            if(!(bed().getBlock().getBlockData() instanceof org.bukkit.block.data.type.Bed))
+                throw new IOException("Original bed missing in snapshot");
+        }
+        Location bed(){var loc=source.clone();loc.setWorld(world);return loc;}
+        boolean contains(Location pos){
+            return world!=null && pos.getWorld()==world && pos.getY()>=world.getMinHeight() && pos.getY()<world.getMaxHeight()
+                    && world.getWorldBorder().isInside(pos);
+        }
+        void release(){cleaning=true;ready=false;}
     }
 }

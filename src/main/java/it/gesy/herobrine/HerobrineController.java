@@ -57,6 +57,7 @@ public final class HerobrineController implements Listener {
     private boolean aggressiveStalking;
     private AdvancedStalking advanced;
     private Possession possession;
+    private World possessionWorld;
     private Location walkGoal;
     private int detourTicks;
     private Vector detour;
@@ -75,6 +76,7 @@ public final class HerobrineController implements Listener {
     private String npcTeamName;
     private int jumpTicksRemaining;
     private double verticalVelocity;
+    private final Map<UUID,Long> searchRetry=new HashMap<>();
     private final EncounterCooldown cooldown=new EncounterCooldown();
     void afterWake(Player player){
         // The nightmare task runs before this tick's encounter task.
@@ -151,8 +153,10 @@ public final class HerobrineController implements Listener {
 
     /** Forces a five-second attack regardless of fear, but only while the altar is active. */
     public boolean forceAttack(Player player) {
-        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || plugin.dreaming(player) || !player.isOnline() || player.isDead()
+        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || plugin.dreaming(player) || !player.isOnline() || !canRender(player) || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
+        var anchor=state.getAnchor();
+        if(anchor==null || !plugin.encounterWorld(player.getWorld(),anchor.getWorld()))return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
         despawn();
@@ -168,15 +172,17 @@ public final class HerobrineController implements Listener {
             despawn();
             return false;
         }
-        updateViewers();
+        if(!updateViewers())return false;
         plugin.getLogger().info("Forced Herobrine attack on " + player.getName());
         return true;
     }
 
     /** Forced visual encounter; requires an active altar and does not modify fear. */
     public boolean forceJumpscare(Player player) {
-        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || plugin.dreaming(player) || !player.isOnline() || player.isDead()
+        if (impostor != null || possession != null || mirror != null || !state.isActive() || player == null || plugin.dreaming(player) || !player.isOnline() || !canRender(player) || player.isDead()
                 || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) return false;
+        var anchor=state.getAnchor();
+        if(anchor==null || !plugin.encounterWorld(player.getWorld(),anchor.getWorld()))return false;
         Location spawn = findSpawnLocation(player);
         if (spawn == null) return false;
         despawn();
@@ -189,14 +195,17 @@ public final class HerobrineController implements Listener {
         modeDurationTicks = plugin.getConfig().getInt("herobrine.stalking.duration-seconds", 15) * 20;
         createNpc(spawn);
         if (npc == null) { despawn(); return false; }
-        updateViewers();
+        if(!updateViewers())return false;
         plugin.getLogger().info("Forced Herobrine jumpscare on " + player.getName());
         return true;
     }
 
     private void tick() {
         encounterClockTicks++;
-        if(encounterClockTicks%20==0)cooldown.expire(encounterClockTicks);
+        if(encounterClockTicks%20==0){
+            cooldown.expire(encounterClockTicks);
+            searchRetry.values().removeIf(until->until<=encounterClockTicks);
+        }
         long stalkingInterval = Math.max(1, plugin.getConfig().getInt("herobrine.stalking.check-interval-ticks", 300));
         boolean stalkingSlot = encounterClockTicks >= nextStalkingAttemptAt;
         if (!state.isActive()) {
@@ -213,7 +222,7 @@ public final class HerobrineController implements Listener {
             try {
                 Location anchor=state.getAnchor();
                 if (target==null || !target.isOnline() || target.isDead() || anchor==null
-                        || target.getWorld()!=anchor.getWorld()
+                        || !plugin.encounterWorld(target.getWorld(),anchor.getWorld()) || target.getWorld()!=possessionWorld
                         || target.getGameMode()==org.bukkit.GameMode.SPECTATOR) despawn(false);
                 else if (!possession.advance(target)) despawn(true);
             } catch (RuntimeException error) {
@@ -260,7 +269,7 @@ public final class HerobrineController implements Listener {
             despawn();
             return;
         }
-        updateViewers();
+        if(!updateViewers())return;
         modeTicks++;
         // Exactly one additional dark entity voice, 2 seconds after a stalking
         // appearance. This is audio only: it must not raise Fear or reset timers.
@@ -292,7 +301,7 @@ public final class HerobrineController implements Listener {
                 npcLocation = close;
                 npc.setLocation(toPacketLocation(close));
                 npc.despawnAll();
-                updateViewers();
+                if(!updateViewers())return;
                 faceTarget();
                 target.damage(1.0);
                 applyStalkingContactEffects(target, false);
@@ -383,7 +392,7 @@ public final class HerobrineController implements Listener {
         npcLocation = spawn;
         createNpc(spawn);
         if (npc == null) { despawn(); return; }
-        updateViewers();
+        if(!updateViewers())return;
         if (horrorManager != null) horrorManager.onEncounter(player, true);
     }
 
@@ -394,7 +403,7 @@ public final class HerobrineController implements Listener {
         List<Player> candidates = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (!cooldown.eligible(player.getUniqueId(),encounterClockTicks)
-                    || plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
+                    || plugin.dreaming(player) || !canRender(player) || !plugin.encounterWorld(player.getWorld(),anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || horrorManager.getFear(player) < plugin.getConfig().getInt("herobrine.stalking.min-fear-to-appear", 30)) continue;
             candidates.add(player);
@@ -421,7 +430,7 @@ public final class HerobrineController implements Listener {
         List<Player> candidates = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (!cooldown.eligible(player.getUniqueId(),encounterClockTicks)
-                    || plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
+                    || plugin.dreaming(player) || !canRender(player) || !plugin.encounterWorld(player.getWorld(),anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || horrorManager.getFear(player) < plugin.getConfig().getInt("herobrine.stalking.min-fear-to-appear", 30)) continue;
             candidates.add(player);
@@ -459,6 +468,7 @@ public final class HerobrineController implements Listener {
                 Possession event=new Possession(player,plugin.getConfig());
                 if (!event.empty()) {
                     possession=event;
+                    possessionWorld=player.getWorld();
                     target=player;
                     lastSelectedTarget=player.getUniqueId();
                     try {
@@ -473,8 +483,12 @@ public final class HerobrineController implements Listener {
                     return;
                 }
             }
+            if(searchRetry.getOrDefault(player.getUniqueId(),0L)>encounterClockTicks)continue;
             Location spawn = findSpawnLocation(player);
-            if (spawn == null) continue;
+            if (spawn == null){
+                searchRetry.put(player.getUniqueId(),encounterClockTicks+10);
+                continue;
+            }
             lastSelectedTarget = player.getUniqueId();
             if (plan.hunting()) {
                 startHuntingEncounter(player, spawn);
@@ -496,7 +510,7 @@ public final class HerobrineController implements Listener {
                 npcLocation = spawn;
                 createNpc(spawn);
                 if (npc != null) {
-                    updateViewers();
+                    if(!updateViewers())return;
                     horrorManager.onEncounter(player, false);
                     plugin.getLogger().info("Herobrine stalking near " + player.getName());
                 }
@@ -516,6 +530,11 @@ public final class HerobrineController implements Listener {
     private final ImpostorGear impostorGear;
     private final SkinRotation rotations=new SkinRotation();
 
+    private boolean strictMannequin(){return plugin.getConfig().getBoolean(PacketAvatar.ENABLED,true);}
+    private boolean canRender(Player p){
+        return PacketEvents.getAPI().getPlayerManager().getChannel(p)!=null
+                && (!strictMannequin() || supportsImpostor(p));
+    }
     boolean supportsImpostor(Player p) {
         var client=PacketEvents.getAPI().getPlayerManager().getClientVersion(p);
         return client!=null && PacketAvatar.supported(plugin.getConfig().getBoolean(PacketAvatar.ENABLED,true),
@@ -766,7 +785,7 @@ public final class HerobrineController implements Listener {
             int serverProtocol = PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion();
             var clientVersion = PacketEvents.getAPI().getPlayerManager().getClientVersion(player);
             int clientProtocol = clientVersion==null ? -1 : clientVersion.getProtocolVersion();
-            boolean basic = plugin.getConfig().getBoolean("doppelganger.basic-packets",false);
+            boolean basic = !strictMannequin() && plugin.getConfig().getBoolean("doppelganger.basic-packets",false);
             int skinIndex = basic ? -1 : MirrorReplay.skinIndex(serverProtocol,clientProtocol);
             mode = Mode.MIRROR;
             modeTicks = 0;
@@ -892,10 +911,49 @@ public final class HerobrineController implements Listener {
         if (MirrorReplay.Plane.canMove(npcLocation,next,target.getLocation()) && hasRoom(next)) npcLocation = next;
     }
 
+    // Search loaded columns around the player's feet, never the dimension roof.
+    private Location visibleGround(Player player,int min,int max,boolean forward, Limbo.Area area){
+        Location origin=player.getLocation(),eye=player.getEyeLocation();
+        World w=origin.getWorld();
+        double heading=forward?origin.getYaw():random.nextDouble()*360;
+        for(int pass=0;pass<(forward?2:1);pass++){
+            for(int r=max;r>=min;r--){
+                for(int i=pass==0?0:5;i<(forward && pass==0?5:16);i++){
+                    double a=Math.toRadians(heading+(i%2==0?1:-1)*((i+1)/2)*22.5);
+                    int x=(int)Math.floor(origin.getX()-Math.sin(a)*r);
+                    int z=(int)Math.floor(origin.getZ()+Math.cos(a)*r);
+                    if(!w.isChunkLoaded(x>>4,z>>4))continue;
+                    for(int dy:new int[]{0,-1,1,-2,2,-3,3}){
+                        int y=origin.getBlockY()+dy;
+                        if(y<=w.getMinHeight() || y+1>=w.getMaxHeight())continue;
+                        Location at=new Location(w,x+.5,y,z+.5);
+                        if(area!=null && !area.contains(at))continue;
+                        if(!isSafe(at) || !hasRoom(at) || at.getBlock().isLiquid()
+                                || w.getBlockAt(x,y+1,z).isLiquid())continue;
+                        var floor=w.getBlockAt(x,y-1,z);
+                        if(floor.getBoundingBox().getMaxY()<y-.01)continue;
+                        Vector ray=at.clone().add(0,1.55,0).toVector().subtract(eye.toVector());
+                        double length=ray.length();
+                        if(length<.1 || w.rayTraceBlocks(eye,ray.normalize(),length,org.bukkit.FluidCollisionMode.NEVER,true)!=null)continue;
+                        at.setYaw(yawToward(at,origin));
+                        return at;
+                    }
+                }
+            }
+        }
+        return null;
+    }
     private Location findSpawnLocation(Player player) {
         World world = player.getWorld();
         double min = Math.max(4.0, plugin.getConfig().getDouble("herobrine.stalking.min-distance", 10.0));
         double max = Math.max(min + 1.0, plugin.getConfig().getDouble("herobrine.stalking.max-distance", 30.0));
+        if(world.getEnvironment()==World.Environment.NETHER || world.getEnvironment()==World.Environment.THE_END){
+            int near=Math.clamp((int)Math.ceil(min),2,32);
+            int far=Math.clamp((int)Math.floor(max),near,32);
+            Location point=visibleGround(player,near,near+random.nextInt(far-near+1),false,null);
+            if(point==null)point=visibleGround(player,2,near-1,false,null);
+            return point;
+        }
         for (int attempt = 0; attempt < 24; attempt++) {
             double angle = random.nextDouble() * Math.PI * 2.0;
             double distance = min + random.nextDouble() * (max - min);
@@ -944,40 +1002,35 @@ public final class HerobrineController implements Listener {
         npc.setLocation(toPacketLocation(location));
     }
 
-    private void updateViewers() {
-        if(impostor!=null){syncImpostor();return;}
-        if (npc == null || npcLocation == null) return;
-        for (Player viewer : Bukkit.getOnlinePlayers()) {
-            Object channel = PacketEvents.getAPI().getPlayerManager().getChannel(viewer);
-            if (channel == null) continue;
-            if (!plugin.dreaming(viewer) && viewer.getWorld().equals(npcLocation.getWorld())) {
-                if (!npc.hasSpawned(channel)) {
-                    spawnHidden(viewer,channel);
+    private final java.util.Set<UUID> failedViewers=new java.util.HashSet<>();
+    private boolean updateViewers() {
+        if(impostor!=null)return syncImpostor().contains(target);
+        if(npc==null || npcLocation==null)return false;
+        var manager=PacketEvents.getAPI().getPlayerManager();
+        for(Player viewer:Bukkit.getOnlinePlayers()){
+            Object channel=manager.getChannel(viewer);
+            if(channel==null)continue;
+            if(!plugin.dreaming(viewer) && viewer.getWorld()==npcLocation.getWorld()){
+                if(!npc.hasSpawned(channel) && !failedViewers.contains(viewer.getUniqueId())){
+                    try{spawnHidden(viewer,channel);}
+                    catch(RuntimeException failure){
+                        failedViewers.add(viewer.getUniqueId());
+                        plugin.getLogger().warning("Avatar unavailable for "+viewer.getName()+": "+failure);
+                    }
                 }
-            } else if (npc.hasSpawned(channel)) {
-                npc.despawn(channel);
-            }
+            }else if(npc.hasSpawned(channel))npc.despawn(channel);
         }
+        Object channel=manager.getChannel(target);
+        if(channel!=null && npc.hasSpawned(channel) && (!strictMannequin() || npc.isMannequin(channel)))return true;
+        huntingAppearanceInProgress=false;
+        despawn(false);
+        return false;
     }
 
-    private boolean spawnHidden(Player viewer, Object channel) {
-        int server=PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion();
-        var version=PacketEvents.getAPI().getPlayerManager().getClientVersion(viewer);
-        int client=version==null ? -1 : version.getProtocolVersion();
-        boolean enabled=plugin.getConfig().getBoolean(PacketAvatar.ENABLED,true)
-                && (mirror==null || !mirror.basicPackets);
-        if (PacketAvatar.supported(enabled,server,client)) {
-            try {
-                npc.spawnMannequin(channel);
-                plugin.getLogger().info("Virtual MANNEQUIN "+mode+" for "+viewer.getName());
-                return true;
-            } catch (RuntimeException failure) {
-                plugin.getLogger().log(java.util.logging.Level.WARNING,"Using player NPC after mannequin failure",failure);
-            }
-        }
-        hideNameFor(viewer);
-        npc.spawn(channel);
-        return false;
+    private boolean spawnHidden(Player viewer,Object channel){
+        boolean strict=strictMannequin();
+        if(!strict)hideNameFor(viewer);
+        return npc.spawnConfigured(channel,strict,strict && supportsImpostor(viewer));
     }
 
     private void hideNameFor(Player viewer) {
@@ -1159,7 +1212,7 @@ public final class HerobrineController implements Listener {
             npcLocation = candidate;
             npc.setLocation(toPacketLocation(candidate));
             npc.despawnAll();
-            updateViewers();
+            if(!updateViewers())return false;
             faceTarget();
             return true;
         }
@@ -1476,6 +1529,7 @@ public final class HerobrineController implements Listener {
         if (possession != null) {
             Possession ending=possession;
             possession=null;
+            possessionWorld=null;
             try { ending.release(effects && state.isActive()); }
             catch (RuntimeException error) { plugin.getLogger().warning("Possession cleanup: "+error); }
         }
@@ -1494,6 +1548,7 @@ public final class HerobrineController implements Listener {
             clearMirrorProfile();
             mirror = null;
         } else if (npc != null && effects && impostor==null) playDespawnEffects();
+        failedViewers.clear();
         impostorGear.clear();
         impostor=null;
         if (npc != null) npc.despawnAll();
@@ -1547,7 +1602,13 @@ public final class HerobrineController implements Listener {
         body.setLocation(toPacketLocation(bed));
         return body;
     }
+    HerobrineController limboActor(Player p,Limbo.Area area){
+        Location spot=visibleGround(p,2,8+random.nextInt(5),true,area);
+        if(spot==null)spot=visibleGround(p,1,1,true,area);
+        return spot==null?null:dreamActor(p,0,spot);
+    }
     HerobrineController dreamActor(Player p,int distance,Location preferred){
+        if(!supportsImpostor(p))throw new IllegalStateException("Incompatible dream mannequin protocol");
         var actor=new HerobrineController(this);
         actor.target=p;
         Location base=p.getLocation();
@@ -1577,6 +1638,8 @@ public final class HerobrineController implements Listener {
             return actor;
         }catch(RuntimeException e){actor.npc.despawnAll();throw e;}
     }
+    boolean dreamVisible(){return hasClearAttackPath();}
+    void dreamLook(){faceTarget();}
     boolean dreamMove(double speed){
         moveAdvanced(target.getLocation(),speed,true);
         boolean hit=npcLocation.distanceSquared(target.getLocation())<=3.42 && hasClearAttackPath();

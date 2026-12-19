@@ -57,6 +57,14 @@ final class PacketAvatar extends NPC {
         PacketEvents.getAPI().getProtocolManager().sendPacket(channel,
                 new WrapperPlayServerEntityMetadata(getId(),sleepingData(name,at)));
     }
+    boolean spawnConfigured(Object channel,boolean strict,boolean compatible) {
+        if(!strict){super.spawn(channel);return false;}
+        if(!compatible)throw new IllegalStateException("Unsupported mannequin protocol");
+        spawnMannequin(channel);
+        if(!isMannequin(channel))throw new IllegalStateException("Missing mannequin after spawn");
+        return true;
+    }
+
     void spawnMannequin(Object channel) { spawnMannequin(channel,null); }
 
     void spawnMannequin(Object channel,Impostor event) {

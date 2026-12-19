@@ -41,7 +41,9 @@ public class AvatarChecks extends PacketEventsAPI<Object> {
         }
         var a=new PacketAvatar(HerobrineController.freshProfile("original","one"),12345);
         var viewer=new Object();
-        a.spawnMannequin(viewer);
+        try{a.spawnConfigured(viewer,true,false);throw new AssertionError();}
+        catch(IllegalStateException expected){check(api.sent.isEmpty() && !a.hasSpawned(viewer));}
+        check(a.spawnConfigured(viewer,true,true));
         a.spawnMannequin(viewer);
         check(api.sent.size()==2 && a.isMannequin(viewer));
         var spawn=(WrapperPlayServerSpawnEntity)api.sent.getFirst();
@@ -68,7 +70,7 @@ public class AvatarChecks extends PacketEventsAPI<Object> {
         check(a.getChannels().isEmpty() && !a.isMannequin(viewer));
         check(api.sent.stream().filter(p->p instanceof WrapperPlayServerDestroyEntities).count()==2);
         api.sent.clear();
-        a.spawn(viewer);
+        check(!a.spawnConfigured(viewer,false,false));
         check(!a.isMannequin(viewer));
         check(api.sent.getFirst() instanceof WrapperPlayServerPlayerInfoUpdate);
         check(((WrapperPlayServerSpawnEntity)api.sent.get(1)).getEntityType()==EntityTypes.PLAYER);

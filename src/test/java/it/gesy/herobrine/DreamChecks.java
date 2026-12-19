@@ -13,7 +13,7 @@ public final class DreamChecks {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
         // The build API still exposes this method, but the 26.3 runtime does not.
-        try(var in=Limbo.class.getResourceAsStream("Limbo.class")){
+        try(var in=Limbo.class.getResourceAsStream("Limbo$Area.class")){
             var bytecode=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1);
             check(!bytecode.contains("keepSpawnInMemory") && bytecode.contains("createWorld"));
             for(String forbidden:new String[]{"setTime","setFullTime","getTime","getFullTime","doDaylightCycle"})
@@ -28,7 +28,7 @@ public final class DreamChecks {
         var config=new YamlConfiguration();
         config.set(DreamClock.L+"copy-radius",36);
         check(DreamClock.install(config) && !DreamClock.install(config));
-        check(config.getInt(DreamClock.L+"copy-radius")==36);
+        check(!config.contains(DreamClock.L+"copy-radius") && config.getInt(DreamClock.L+"copy-timeout-seconds")==600);
         var old=new YamlConfiguration();
         old.set(DreamClock.L+"duration-seconds",60);
         old.set(DreamClock.L+"hunting.start-after-seconds",30);

@@ -39,6 +39,7 @@ final class Nightmares implements Listener {
         Bukkit.getScheduler().runTaskTimer(plugin,this::update,1,1);
         for(Player p:Bukkit.getOnlinePlayers())recover(p);
     }
+    boolean isLimbo(World w){return limbo.owns(w);}
     boolean contains(Player p){return sessions.containsKey(p.getUniqueId()) || recovering.contains(p.getUniqueId());}
     void stopAll(){
         for(Session s:List.copyOf(sessions.values()))s.finish(false);
@@ -52,10 +53,20 @@ final class Nightmares implements Listener {
         if(++tick==1)limbo.resumeCleanup();
         limbo.tick();
         if(!state.isActive())nights.clear();
+        // Vanilla cannot see a sleeper once the player has moved into a private copy.
+        if(state.isActive() && !sessions.isEmpty() && tick%10==0){
+            for(var dream:sessions.values()){
+                World home=dream.bed.getWorld();
+                if(home.getPlayers().stream().anyMatch(other->!contains(other) && other.isSleeping() && other.getSleepTicks()>=100)){
+                    try{morning(home);}catch(RuntimeException|LinkageError err){plugin.getLogger().warning("Dawn skipped: "+err);}
+                    break;
+                }
+            }
+        }
         for(Session s:List.copyOf(sessions.values())){
             try{
                 if(!state.isActive() || s.p.isDead() || !s.p.isOnline() || !(s.bed.getBlock().getBlockData() instanceof Bed)
-                        || s.p.getWorld()!=(s.transferred?limbo.world:s.bed.getWorld())) s.finish(false);
+                        || s.p.getWorld()!=(s.transferred?s.area.world:s.bed.getWorld())) s.finish(false);
                 else s.step(System.nanoTime());
             }catch(Exception|LinkageError err){
                 plugin.getLogger().log(java.util.logging.Level.WARNING,"Nightmare aborted",err);
@@ -64,8 +75,40 @@ final class Nightmares implements Listener {
         }
         if(tick%20==0)for(UUID id:List.copyOf(recovering)){
             var p=Bukkit.getPlayer(id);
-            if(p!=null)recover(p);
+            if(p!=null && !pendingHome.containsKey(id))recover(p);
         }
+    }
+    private boolean allSleeping(World source){
+        int total=0,sleepers=0;
+        for(var player:Bukkit.getOnlinePlayers()){
+            if(player.getGameMode()==GameMode.SPECTATOR)continue;
+            total++;
+            Session dream=sessions.get(player.getUniqueId());
+            if(dream!=null && !dream.cancel && dream.bed.getWorld()==source || player.getWorld()==source && player.isSleeping())
+                sleepers++;
+        }
+        return SleepVote.unanimous(total,sleepers);
+    }
+    private boolean dreamingIn(World w){
+        return sessions.values().stream().anyMatch(s->s.bed.getWorld()==w);
+    }
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void skip(org.bukkit.event.world.TimeSkipEvent event){
+        World w=event.getWorld();
+        if(event.getSkipReason()==org.bukkit.event.world.TimeSkipEvent.SkipReason.NIGHT_SKIP
+                && dreamingIn(w) && !allSleeping(w))event.setCancelled(true);
+    }
+    private void morning(World w){
+        if(w.getEnvironment()!=World.Environment.NORMAL || !allSleeping(w))return;
+        long remaining=SleepVote.untilDawn(w.getFullTime());
+        if(remaining>0){
+            w.setFullTime(w.getFullTime()+remaining);
+            for(Player other:w.getPlayers())if(other.isSleeping() && !contains(other))other.wakeup(false);
+        }
+    }
+    @EventHandler public void commands(org.bukkit.event.server.ServerCommandEvent event){
+        if(event.getSender() instanceof org.bukkit.command.BlockCommandSender sender
+                && isLimbo(sender.getBlock().getWorld()))event.setCancelled(true);
     }
     private Location head(Block block){
         if(block.getBlockData() instanceof Bed b && b.getPart()==Bed.Part.FOOT)block=block.getRelative(b.getFacing());
@@ -82,7 +125,7 @@ final class Nightmares implements Listener {
         Player p=event.getPlayer();
         World w=p.getWorld();
         var anchor=state.getAnchor();
-        if(anchor==null || w!=anchor.getWorld() || w.getEnvironment()!=World.Environment.NORMAL
+        if(anchor==null || w!=anchor.getWorld() || !plugin.encounterWorld(w,anchor.getWorld()) || w.getEnvironment()!=World.Environment.NORMAL
                 || w.getTime()<12542 || w.getTime()>23460 || live.busy(p) || contains(p))return;
         var kind=DreamClock.select(plugin.getHorrorManager().getFear(p),plugin.getConfig());
         if(kind==null || (kind!=REST && !live.supportsImpostor(p)))return;
@@ -109,16 +152,10 @@ final class Nightmares implements Listener {
             Files.move(temp,file(p),StandardCopyOption.ATOMIC_MOVE);
         }finally{Files.deleteIfExists(temp);}
     }
-    private Location safe(Location bed){
-        for(int r=0;r<=3;r++)for(int x=-r;x<=r;x++)for(int z=-r;z<=r;z++)for(int dy:new int[]{0,1,-1,2}){
-            Location at=bed.clone().add(x,dy,z);
-            var b=at.getBlock();
-            var floor=b.getRelative(0,-1,0);
-            if(floor.getBlockData() instanceof Bed)at.subtract(0,.4375,0);
-            else if(!floor.getType().isSolid() || floor.getType()==Material.MAGMA_BLOCK || floor.getType()==Material.CACTUS)continue;
-            if(b.isEmpty() && b.getRelative(0,1,0).isEmpty())return at;
-        }
-        return bed.getWorld().getSpawnLocation();
+    private final Map<UUID,Location> pendingHome=new HashMap<>();
+    private void resetMotion(Player p){
+        p.setVelocity(new org.bukkit.util.Vector());
+        p.setFallDistance(0);
     }
     private void recover(Player p){
         if(!Files.exists(file(p))){recovering.remove(p.getUniqueId());return;}
@@ -126,11 +163,27 @@ final class Nightmares implements Listener {
         if(!p.isOnline() || p.isDead())return;
         try{
             var at=YamlConfiguration.loadConfiguration(file(p).toFile()).getLocation("bed");
-            if(at==null || at.getWorld()==null || at.getWorld()==limbo.world)throw new IllegalStateException("Missing return world");
-            Location destination=safe(at);
-            if(!p.teleport(destination) || p.getWorld()!=at.getWorld()
-                    || destination.distanceSquared(p.getLocation())>4)return;
-            p.setFallDistance(0);
+            if(at==null || at.getWorld()==null || isLimbo(at.getWorld()))throw new IllegalStateException("Missing return world");
+            Location destination=BedLanding.resolve(at);
+            if(destination==null){
+                plugin.getLogger().warning("No clear bed landing for "+p.getName()+"; returning to world spawn");
+                destination=at.getWorld().getSpawnLocation();
+            }
+            Location pending=pendingHome.remove(p.getUniqueId());
+            if(pending==null || !BedLanding.reached(destination,p.getLocation())){
+                resetMotion(p);
+                if(!p.teleport(destination) || p.getWorld()!=at.getWorld())return;
+                resetMotion(p);
+                if(pending==null && plugin.isEnabled()){
+                    pendingHome.put(p.getUniqueId(),destination);
+                    Bukkit.getScheduler().runTask(plugin,()->{
+                        if(p.isOnline() && pendingHome.containsKey(p.getUniqueId()))recover(p);
+                    });
+                    return;
+                }
+                if(!BedLanding.reached(destination,p.getLocation()))return;
+            }
+            resetMotion(p);
             p.saveData();
             Files.deleteIfExists(file(p));
             live.afterWake(p);
@@ -147,6 +200,7 @@ final class Nightmares implements Listener {
     @EventHandler public void quit(PlayerQuitEvent e){
         var s=sessions.get(e.getPlayer().getUniqueId());
         if(s!=null)s.finish(false);
+        pendingHome.remove(e.getPlayer().getUniqueId());
         recovering.remove(e.getPlayer().getUniqueId());
     }
     private final class Session {
@@ -155,7 +209,7 @@ final class Nightmares implements Listener {
         final Location bed;
         final DreamClock.Kind kind;
         final long created=System.nanoTime(), duration;
-        final DreamClock clock;
+        DreamClock clock;
         final long oldTime;
         final boolean relative;
         final int oldAir,oldFire;
@@ -164,7 +218,24 @@ final class Nightmares implements Listener {
         PacketAvatar body;
         MirrorReplay.Gear gear;
         Limbo.Area area;
-        int previous=-1;
+        Location landing;
+        int corrections;
+        long retryAt;
+        void alignLanding(){
+            if(!BedLanding.reached(landing,p.getLocation())){
+                if(tick<retryAt)return;
+                if(++corrections>3)throw new IllegalStateException("Limbo arrival displaced repeatedly at "+p.getLocation());
+                plugin.getLogger().info("Correcting Limbo landing for "+p.getName()+" from Y="+p.getLocation().getY()+" to Y="+landing.getY());
+                internal=true;
+                try{
+                    resetMotion(p);
+                    if(!p.teleport(landing))throw new IllegalStateException("Landing correction cancelled");
+                    resetMotion(p);
+                }finally{internal=false;}
+                retryAt=tick+3;
+            }
+        }
+        int previous=-1,nextSearch,appeared,hiddenSince=-1;
         Session(Player p,Location bed,DreamClock.Kind kind){
             this.p=p;this.id=p.getUniqueId();this.bed=bed;this.kind=kind;
             oldTime=p.getPlayerTimeOffset();relative=p.isPlayerTimeRelative();
@@ -227,13 +298,24 @@ final class Nightmares implements Listener {
             previous=f;
         }
         void limboStep(long now)throws Exception{
+            if(area==null){area=limbo.allocate(bed);return;}
+            if(!area.ready && !area.failed){
+                if(now-created>=seconds(Math.clamp(plugin.getConfig().getInt(DreamClock.L+"copy-timeout-seconds",600),30,3600))){
+                    plugin.getLogger().warning("Limbo full snapshot timed out");finish(false);
+                }
+                return;
+            }
+            if(!transferred)clock=new DreamClock(now,plugin.getConfig());
+            if(transferred && !started && !BedLanding.reached(landing,p.getLocation())){
+                alignLanding();
+                return;
+            }
             var phase=clock.advance(now);
             if(phase==DreamClock.Phase.TIMEOUT || (area!=null && area.failed)){
                 plugin.getLogger().warning("Limbo preparation interrupted for "+p.getName());
                 finish(false);return;
             }
             if(phase==DreamClock.Phase.WAKE){finish(true);return;}
-            if(area==null){area=limbo.allocate(bed);return;}
             if(!area.ready)return;
             if(!transferred){
                 if(!(area.bed().getBlock().getBlockData() instanceof Bed))throw new IllegalStateException("Bed copy unavailable");
@@ -247,15 +329,18 @@ final class Nightmares implements Listener {
                 if(!p.hasPotionEffect(PotionEffectType.BLINDNESS)){
                     dark(PotionEffectType.BLINDNESS,60);blackout=true;
                 }
-                Location to=area.bed().add(0,.5625,0);
-                to.setYaw(home.getYaw());
+                landing=BedLanding.resolve(area.bed());
+                if(landing==null)throw new IllegalStateException("No safe landing at either half of the copied bed or adjacent floor");
+                landing.setYaw(home.getYaw());
+                resetMotion(p);
                 clock.transferring();
                 packets.pending.put(id,clock);
                 internal=true;
-                try{transferred=p.teleport(to) && p.getWorld()==limbo.world;}
+                try{transferred=p.teleport(landing) && p.getWorld()==area.world;}
                 finally{internal=false;}
                 if(!transferred){finish(false);return;}
-                p.setFallDistance(0);
+                resetMotion(p);
+                p.setPlayerTime(18000,false);
                 syncBody();
                 return;
             }
@@ -282,7 +367,30 @@ final class Nightmares implements Listener {
             if(cue>=0 && cue<200)steps(cue,Math.max(1,11-cue/20.0));
             if(cue>=200 && phase!=DreamClock.Phase.CHASING)beat(cue-200,18);
             if(phase==DreamClock.Phase.CHASING){
-                if(actor==null){actor=live.dreamActor(p,java.util.concurrent.ThreadLocalRandom.current().nextInt(8,13),null);sound("ambient.cave",.55f);}
+                if(actor!=null){
+                    if(actor.dreamVisible())hiddenSince=-1;
+                    else if(hiddenSince<0)hiddenSince=f;
+                    else if(f-hiddenSince>=40){
+                        actor.hideDream(false);
+                        actor=null;
+                        hiddenSince=-1;
+                    }
+                }
+                if(actor==null){
+                    if(f<nextSearch)return;
+                    nextSearch=f+10;
+                    actor=live.limboActor(p,area);
+                    if(actor==null){
+                        if(appeared==0)plugin.getLogger().info("Limbo: looking for visible ground near "+p.getName());
+                        appeared=-1;
+                        return;
+                    }
+                    appeared=f;
+                    sound("ambient.cave",.55f);
+                    plugin.getLogger().info("Limbo MANNEQUIN for "+p.getName()+" at "+(f/20.0)+"s");
+                }
+                // Give the client time to show even a close spawn before the first hit.
+                if(f-appeared<20){actor.dreamLook();previous=f;return;}
                 if(actor.dreamMove(.32)){sound("entity.enderman.teleport",.6f);finish(true);return;}
             }
             previous=f;
@@ -304,6 +412,10 @@ final class Nightmares implements Listener {
         }
         void finish(boolean normal){
             if(finished)return;
+            if(normal){
+                try{morning(bed.getWorld());}
+                catch(RuntimeException|LinkageError failure){plugin.getLogger().warning("Dawn skipped: "+failure);}
+            }
             finished=true;
             sessions.remove(id);
             packets.pending.remove(id);
@@ -318,7 +430,7 @@ final class Nightmares implements Listener {
                 if(p.isOnline()){
                     rise();
                     clearBlackout();
-                    if(kind!=LIMBO && p.getWorld()==bed.getWorld())p.setPlayerTime(oldTime,relative);
+                    if(transferred || (kind!=LIMBO && p.getWorld()==bed.getWorld()))p.setPlayerTime(oldTime,relative);
                     if(transferred){
                         p.setFallDistance(0);p.setRemainingAir(oldAir);p.setFireTicks(oldFire);
                     }
@@ -338,7 +450,7 @@ final class Nightmares implements Listener {
         if(e.getFrom().distanceSquared(e.getTo())<1.e-10)return;
         if(s.kind==LIMBO && s.started){
             if(s.area.contains(e.getTo()))return;
-            if(e.getTo().getY()<=Limbo.FLOOR-Limbo.BELOW)s.cancel=true;
+            if(e.getTo().getY()<=s.area.world.getMinHeight())s.cancel=true;
         }
         var from=e.getFrom().clone();
         from.setYaw(e.getTo().getYaw());from.setPitch(e.getTo().getPitch());
@@ -348,10 +460,10 @@ final class Nightmares implements Listener {
     public void teleport(PlayerTeleportEvent e){
         var s=sessions.get(e.getPlayer().getUniqueId());
         if(s!=null && s.internal)return;
-        if(s!=null || (limbo.world!=null && e.getTo()!=null && e.getTo().getWorld()==limbo.world))e.setCancelled(true);
+        if(s!=null || (e.getTo()!=null && isLimbo(e.getTo().getWorld())))e.setCancelled(true);
     }
     private boolean protectedPlayer(org.bukkit.entity.Entity entity){
-        return entity instanceof Player p && (contains(p) || p.getWorld()==limbo.world);
+        return entity instanceof Player p && (contains(p) || isLimbo(p.getWorld()));
     }
     @EventHandler public void portal(PlayerPortalEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void creative(InventoryCreativeEvent e){if(protectedPlayer(e.getWhoClicked()))e.setCancelled(true);}
@@ -383,13 +495,13 @@ final class Nightmares implements Listener {
     @EventHandler public void swap(PlayerSwapHandItemsEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void destroy(BlockBreakEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void place(BlockPlaceEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
-    @EventHandler public void spawn(EntitySpawnEvent e){if(e.getLocation().getWorld()==limbo.world && !(e.getEntity() instanceof Player))e.setCancelled(true);}
-    @EventHandler public void flow(BlockFromToEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
-    @EventHandler public void fire(BlockIgniteEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
+    @EventHandler public void spawn(EntitySpawnEvent e){if(isLimbo(e.getLocation().getWorld()) && !(e.getEntity() instanceof Player))e.setCancelled(true);}
+    @EventHandler public void flow(BlockFromToEvent e){if(isLimbo(e.getBlock().getWorld()))e.setCancelled(true);}
+    @EventHandler public void fire(BlockIgniteEvent e){if(isLimbo(e.getBlock().getWorld()))e.setCancelled(true);}
     @EventHandler public void burn(EntityCombustEvent e){if(protectedPlayer(e.getEntity()))e.setCancelled(true);}
     @EventHandler public void physics(BlockPhysicsEvent e){
         Block b=e.getBlock();
-        if(b.getWorld()!=limbo.world)return;
+        if(!isLimbo(b.getWorld()))return;
         if(LimboControls.circuit(b.getType().name())){
             for(Session s:sessions.values()){
                 if(s.kind==LIMBO && s.started && s.area.contains(b.getLocation()))return;
@@ -397,10 +509,10 @@ final class Nightmares implements Listener {
         }
         e.setCancelled(true);
     }
-    @EventHandler public void pistonPush(BlockPistonExtendEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
-    @EventHandler public void pistonPull(BlockPistonRetractEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
-    @EventHandler public void dispense(BlockDispenseEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
+    @EventHandler public void pistonPush(BlockPistonExtendEvent e){if(isLimbo(e.getBlock().getWorld()))e.setCancelled(true);}
+    @EventHandler public void pistonPull(BlockPistonRetractEvent e){if(isLimbo(e.getBlock().getWorld()))e.setCancelled(true);}
+    @EventHandler public void dispense(BlockDispenseEvent e){if(isLimbo(e.getBlock().getWorld()))e.setCancelled(true);}
     @EventHandler public void bucketIn(PlayerBucketFillEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void bucketOut(PlayerBucketEmptyEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
-    @EventHandler public void explode(BlockExplodeEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
+    @EventHandler public void explode(BlockExplodeEvent e){if(isLimbo(e.getBlock().getWorld()))e.setCancelled(true);}
 }
