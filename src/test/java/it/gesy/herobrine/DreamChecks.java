@@ -11,7 +11,19 @@ import static it.gesy.herobrine.DreamClock.seconds;
 
 public final class DreamChecks {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
+    enum LegacyReason {NIGHT_SKIP,COMMAND}
+    enum ClockReason {NIGHT_SKIP,CUSTOM}
+    public record Legacy(LegacyReason reason){public LegacyReason getSkipReason(){return reason;}}
+    public record Modern(ClockReason reason){public ClockReason getSkipReason(){return reason;}}
     public static void main(String[] args)throws Exception{
+        check(NightSkip.sleep(new Legacy(LegacyReason.NIGHT_SKIP)));
+        check(NightSkip.sleep(new Modern(ClockReason.NIGHT_SKIP)));
+        check(!NightSkip.sleep(new Modern(ClockReason.CUSTOM)) && !NightSkip.sleep(new Legacy(LegacyReason.COMMAND)));
+        check(!NightSkip.sleep(new Object()));
+        try(var in=Nightmares.class.getResourceAsStream("Nightmares.class")){
+            check(!new String(in.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1).contains("TimeSkipEvent$SkipReason"));
+        }
+        System.out.println("PASS: legacy and clock skip reasons, commands ignored, no stale enum reference");
         var cache=new LimboStandby<String>();
         var removed=new java.util.ArrayList<String>();
         check(cache.due(0,15));

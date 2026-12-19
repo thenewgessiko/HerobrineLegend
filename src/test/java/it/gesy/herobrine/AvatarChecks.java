@@ -11,6 +11,10 @@ import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
 import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemProfile;
 import com.github.retrooper.packetevents.wrapper.play.server.*;
 import java.util.*;
+import com.github.retrooper.packetevents.wrapper.configuration.server.WrapperConfigServerRegistryData;
+import com.github.retrooper.packetevents.wrapper.configuration.server.WrapperConfigServerRegistryData.RegistryElement;
+import com.github.retrooper.packetevents.resources.ResourceLocation;
+import com.github.retrooper.packetevents.protocol.nbt.NBTCompound;
 import java.lang.reflect.Proxy;
 
 /** Exercise real PacketEvents wrappers with a recording transport, no Minecraft server. */
@@ -35,6 +39,23 @@ public class AvatarChecks extends PacketEventsAPI<Object> {
     public static void main(String[] args) {
         var api=new AvatarChecks();
         PacketEvents.setAPI(api);
+        for(var version:List.of(ServerVersion.V_26_2,ServerVersion.V_26_3)){
+            var originals=List.of(new RegistryElement(new ResourceLocation("minecraft:overworld"),null),
+                    new RegistryElement(new ResourceLocation("minecraft:the_end"),null),
+                    new RegistryElement(new ResourceLocation("minecraft:the_nether"),null));
+            var registry=new WrapperConfigServerRegistryData(new ResourceLocation("minecraft:dimension_type"),originals);
+            registry.setServerVersion(version);
+            check(LimboSky.append(registry)==3);
+            check(registry.getElements().subList(0,3).equals(originals));
+            check(LimboSky.append(registry)==-1 && registry.getElements().size()==4);
+            var def=(NBTCompound)registry.getElements().get(3).getData();
+            check(def.getStringTagValueOrThrow("skybox").equals("none"));
+            check(def.getNumberTagValueOrThrow("min_y").intValue()==-64 && def.getNumberTagValueOrThrow("height").intValue()==384);
+            check(def.getCompoundTagOrThrow("attributes").getNumberTagValueOrThrow("minecraft:visual/fog_end_distance").intValue()==96);
+            check(LimboSky.matches("limbo","limbo",3) && !LimboSky.matches("limbo","overworld",3)
+                    && !LimboSky.matches(null,"limbo",3) && !LimboSky.matches("limbo","limbo",-1));
+        }
+        System.out.println("PASS: Limbo sky dimension decode, 26.2/26.3, geometry, untouched registry IDs, destination isolation");
         for(int s=765;s<780;s++)for(int c=765;c<780;c++){
             check(PacketAvatar.supported(true,s,c)==(s==c && (c==776||c==777)));
             check(!PacketAvatar.supported(false,s,c));

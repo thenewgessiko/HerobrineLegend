@@ -22,6 +22,7 @@ final class Nightmares implements Listener {
     private final EncounterState state;
     private final HerobrineController live;
     private final Limbo limbo;
+    private final LimboSky sky;
     private final DreamPackets packets=new DreamPackets();
     private final Map<UUID,Session> sessions=new HashMap<>();
     private final Map<UUID,Long> nights=new HashMap<>();
@@ -31,9 +32,17 @@ final class Nightmares implements Listener {
     Nightmares(HerobrineLegendPlugin plugin,EncounterState state,HerobrineController live){
         this.plugin=plugin;this.state=state;this.live=live;
         limbo=new Limbo(plugin);
+        sky=new LimboSky(plugin.getLogger());
+        refreshSky();
         returns=plugin.getDataFolder().toPath().resolve("returns");
     }
+    void refreshSky(){
+        sky.enabled=plugin.getConfig().getBoolean(DreamClock.L+"nether-fog",true)
+                && plugin.getConfig().getBoolean("nightmares.enabled",true)
+                && plugin.getConfig().getBoolean(DreamClock.L+"enabled",true);
+    }
     void start(){
+        PacketEvents.getAPI().getEventManager().registerListener(sky);
         Bukkit.getPluginManager().registerEvents(this,plugin);
         PacketEvents.getAPI().getEventManager().registerListener(packets);
         Bukkit.getScheduler().runTaskTimer(plugin,this::update,1,1);
@@ -51,6 +60,7 @@ final class Nightmares implements Listener {
     void close(){
         stopAll();
         PacketEvents.getAPI().getEventManager().unregisterListener(packets);
+        PacketEvents.getAPI().getEventManager().unregisterListener(sky);
         limbo.close();
     }
     private void update(){
@@ -104,8 +114,7 @@ final class Nightmares implements Listener {
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void skip(org.bukkit.event.world.TimeSkipEvent event){
         World w=event.getWorld();
-        if(event.getSkipReason()==org.bukkit.event.world.TimeSkipEvent.SkipReason.NIGHT_SKIP
-                && dreamingIn(w) && (awaitingLimbo(w) || !allSleeping(w)))event.setCancelled(true);
+        if(dreamingIn(w) && NightSkip.sleep(event) && (awaitingLimbo(w) || !allSleeping(w)))event.setCancelled(true);
     }
     private void morning(World w){
         if(w.getEnvironment()!=World.Environment.NORMAL || awaitingLimbo(w) || !allSleeping(w))return;
@@ -365,6 +374,11 @@ final class Nightmares implements Listener {
                 }
                 landing.setYaw(home.getYaw());
                 resetMotion(p);
+                if(area.fog && sky.enabled){
+                    if(area.world.getMinHeight()==-64 && area.world.getMaxHeight()==320)
+                        sky.enter(id,area.world.getKey().toString());
+                    else plugin.getLogger().warning("Limbo sky skipped: custom world height");
+                }
                 clock.transferring();
                 packets.pending.put(id,clock);
                 internal=true;
@@ -449,6 +463,7 @@ final class Nightmares implements Listener {
                 catch(RuntimeException|LinkageError failure){plugin.getLogger().warning("Dawn skipped: "+failure);}
             }
             finished=true;
+            sky.leave(id);
             sessions.remove(id);
             packets.pending.remove(id);
             if(!normal)nights.remove(id);

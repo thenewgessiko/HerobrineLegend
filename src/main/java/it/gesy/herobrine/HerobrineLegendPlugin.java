@@ -108,7 +108,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.5-dev19 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5-dev20 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }
@@ -137,6 +137,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
             nightmares.stopAll();
             reloadConfig();
+            nightmares.refreshSky();
             herobrineController.refreshConfiguration();
             horrorManager.refreshConfiguration();
             sender.sendMessage(ChatColor.GREEN + "Configuration reloaded.");
