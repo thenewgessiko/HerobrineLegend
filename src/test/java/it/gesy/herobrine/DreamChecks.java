@@ -12,6 +12,40 @@ import static it.gesy.herobrine.DreamClock.seconds;
 public final class DreamChecks {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
+        var cache=new LimboStandby<String>();
+        var removed=new java.util.ArrayList<String>();
+        check(cache.due(0,15));
+        cache.begin("A",0);
+        check(!cache.due(seconds(1200),15) && cache.expired(seconds(600),600));
+        cache.publish(seconds(5),removed::add);
+        check(!cache.due(seconds(904),15) && cache.due(seconds(905),15));
+        cache.begin("B",seconds(905));
+        check("A".equals(cache.take()));
+        cache.publish(seconds(910),removed::add);
+        check(removed.isEmpty());
+        cache.begin("C",seconds(1810));
+        cache.failed(seconds(1811));
+        check(!cache.due(seconds(1870),15) && cache.due(seconds(1871),15));
+        check("B".equals(cache.take()) && cache.take()==null);
+        cache.begin("D",seconds(1872));
+        check("D".equals(cache.take()) && cache.take()==null);
+        cache.begin("E",seconds(1880));
+        cache.publish(seconds(1882),removed::add);
+        cache.begin("F",seconds(2782));
+        cache.publish(seconds(2783),removed::add);
+        check(removed.equals(java.util.List.of("E")));
+        cache.begin("G",seconds(4000));
+        cache.reset(removed::add);
+        check(removed.equals(java.util.List.of("E","F","G")) && cache.take()==null);
+        var preloadConfig=new YamlConfiguration();
+        preloadConfig.set(DreamClock.L+"duration-seconds",120);
+        check(DreamClock.install(preloadConfig) && preloadConfig.getBoolean(DreamClock.L+"preload")
+                && preloadConfig.getInt(DreamClock.L+"refresh-minutes")==15);
+        preloadConfig.set(DreamClock.L+"refresh-minutes",27);
+        preloadConfig.set(DreamClock.L+"preload",false);
+        check(!DreamClock.install(preloadConfig) && !preloadConfig.getBoolean(DreamClock.L+"preload")
+                && preloadConfig.getInt(DreamClock.L+"refresh-minutes")==27);
+        System.out.println("PASS: Limbo preloading, refresh interval, exclusive claims, cancellation, retry, last good copy, migration");
         // The build API still exposes this method, but the 26.3 runtime does not.
         try(var in=Limbo.class.getResourceAsStream("Limbo$Area.class")){
             var bytecode=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1);

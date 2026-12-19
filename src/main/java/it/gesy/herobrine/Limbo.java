@@ -32,6 +32,17 @@ final class Limbo {
     boolean owns(World w){
         return w!=null && prefix!=null && w.getName().startsWith(prefix);
     }
+    // Only touch an opened, ownership-checked snapshot. Never match by name alone.
+    void tint(Chunk chunk){
+        if(areas.isEmpty())return;
+        World world=chunk.getWorld();
+        for(Area a:areas.values()){
+            if(a.world==world && a.fog && !a.cleaning){
+                LimboFog.paint(world,chunk);
+                return;
+            }
+        }
+    }
     private void init()throws IOException{
         if(prefix!=null)return;
         Files.createDirectories(folder);
@@ -66,7 +77,56 @@ final class Limbo {
             }
         }catch(Exception e){plugin.getLogger().warning("Limbo recovery: "+e);}
     }
+    private final LimboStandby<Area> standby=new LimboStandby<>();
+    private World origin;
+    void maintain(Location anchor,boolean waiting){
+        var config=plugin.getConfig();
+        World wanted=anchor==null?null:anchor.getWorld();
+        if(wanted==null || wanted.getEnvironment()!=World.Environment.NORMAL || owns(wanted)
+                || !config.getBoolean("nightmares.enabled",true) || !config.getBoolean(DreamClock.L+"enabled",true)
+                || !config.getBoolean(DreamClock.L+"preload",true))wanted=null;
+        if(origin!=wanted){
+            standby.reset(Area::release);
+            origin=wanted;
+        }
+        if(origin==null)return;
+        long now=System.nanoTime();
+        Area pending=standby.building();
+        if(pending!=null){
+            if(pending.ready){
+                standby.publish(now,Area::release);
+                plugin.getLogger().info("Limbo standby ready: "+pending.name);
+            }else if(pending.failed || pending.cleaning ||
+                    standby.expired(now,Math.clamp(config.getInt(DreamClock.L+"copy-timeout-seconds",600),30,3600))){
+                pending.release();
+                standby.failed(now);
+                plugin.getLogger().warning("Limbo refresh failed or timed out. Keeping any previous ready copy.");
+            }
+        }
+        // Do not start background saves during private sessions or while their files are being removed.
+        if(waiting || !standby.due(now,config.getInt(DreamClock.L+"refresh-minutes",15))
+                || areas.values().stream().anyMatch(a->a.claimed || a.cleaning))return;
+        try{standby.begin(create(anchor),now);}
+        catch(Exception|LinkageError err){
+            standby.failed(now);
+            plugin.getLogger().warning("Limbo preload unavailable: "+err);
+        }
+    }
     Area allocate(Location head)throws IOException{
+        Area a=origin==head.getWorld()?standby.take():null;
+        if(a==null)return fresh(head);
+        a.claimed=true;
+        a.preloaded=true;
+        a.source=head.clone();
+        plugin.getLogger().info("Limbo reserved "+a.name+(a.ready?" (ready)":" (copy in progress)"));
+        return a;
+    }
+    Area fresh(Location head)throws IOException{
+        var a=create(head);
+        a.claimed=true;
+        return a;
+    }
+    private Area create(Location head)throws IOException{
         init();
         int slot=1;
         while(areas.containsKey(slot))slot++;
@@ -105,11 +165,12 @@ final class Limbo {
     final class Area {
         final int slot;
         final String name;
-        final Location source;
+        Location source;
+        boolean claimed,preloaded;
         World world;
         String token;
         Path dest;
-        boolean marked,ready,failed;
+        boolean marked,ready,failed,fog;
         volatile boolean cleaning;
         CompletableFuture<RegionCopy.Result> job;
         Area(int slot,Location head){this.slot=slot;source=head;name=prefix+slot;}
@@ -164,11 +225,23 @@ final class Limbo {
             if(!world.getUID().toString().equals(token) || !Files.isSameFile(world.getWorldFolder().toPath().resolve("region"),dest))
                 throw new IOException("Limbo world changed");
             world.setAutoSave(false);
+            fog=plugin.getConfig().getBoolean(DreamClock.L+"nether-fog",true);
+            if(fog){
+                LimboFog.limitView(world,plugin.getLogger());
+                for(Chunk chunk:world.getLoadedChunks())tint(chunk);
+            }
             for(String key:List.of("doMobSpawning","doFireTick","commandBlocksEnabled","doWeatherCycle"))
                 try{world.setGameRuleValue(key,"false");}catch(IllegalArgumentException ignored){}
             try{world.setGameRuleValue("randomTickSpeed","0");}catch(IllegalArgumentException ignored){}
-            if(!(bed().getBlock().getBlockData() instanceof org.bukkit.block.data.type.Bed))
-                throw new IOException("Original bed missing in snapshot");
+        }
+        boolean matchesBed(){
+            if(!(source.getBlock().getBlockData() instanceof org.bukkit.block.data.type.Bed actual))return false;
+            var head=bed().getBlock();
+            return head.getType()==source.getBlock().getType()
+                    && head.getBlockData() instanceof org.bukkit.block.data.type.Bed b
+                    && b.getPart()==org.bukkit.block.data.type.Bed.Part.HEAD && b.getFacing()==actual.getFacing()
+                    && head.getRelative(b.getFacing().getOppositeFace()).getBlockData() instanceof org.bukkit.block.data.type.Bed foot
+                    && foot.getPart()==org.bukkit.block.data.type.Bed.Part.FOOT && foot.getFacing()==b.getFacing();
         }
         Location bed(){var loc=source.clone();loc.setWorld(world);return loc;}
         boolean contains(Location pos){

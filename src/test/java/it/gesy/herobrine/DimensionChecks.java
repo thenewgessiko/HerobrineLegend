@@ -27,6 +27,31 @@ public class DimensionChecks {
         check(!SleepVote.unanimous(0,0) && !SleepVote.unanimous(2,1) && !SleepVote.unanimous(12,11));
         check(SleepVote.untilDawn(6000)==0 && SleepVote.untilDawn(24000)==0);
         check(SleepVote.untilDawn(42000)==6000 && SleepVote.untilDawn(23999)==1);
+        var cells=new HashSet<String>();
+        LimboFog.cells(-2,3,-64,320,(x,y,z)->{
+            check(x>=-32 && x< -16 && y>=-64 && y<320 && z>=48 && z<64);
+            check(cells.add((x>>2)+","+(y>>2)+","+(z>>2)));
+        });
+        check(cells.size()==1536);
+        DreamClock.install(c);
+        check(c.getBoolean(DreamClock.L+"nether-fog"));
+        c.set(DreamClock.L+"nether-fog",false);
+        DreamClock.install(c);
+        check(!c.getBoolean(DreamClock.L+"nether-fog"));
+        System.out.println("PASS: Limbo fog biome coverage, negative chunks, full height, config opt-out");
+        var center=new org.bukkit.Location(null,10.5,65,-10.5);
+        for(int[] dir:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}){
+            var ideal=center.clone().add(dir[0]*2,0,dir[1]*2);
+            var spot=BedsideFloor.choose(center,dir[0],dir[1],(x,z,y)->y,loc->true);
+            check(spot.equals(ideal));
+            var side=BedsideFloor.choose(center,dir[0],dir[1],(x,z,y)->y-.5,loc->loc.getBlockX()!=ideal.getBlockX() || loc.getBlockZ()!=ideal.getBlockZ());
+            check(side!=null && side.getY()==64.5);
+        }
+        check(BedsideFloor.surface(center,(x,z,y)->x>10.6?Double.NaN:y)==null);
+        check(BedsideFloor.surface(center,(x,z,y)->x>10.6?y-.5:y)==null);
+        check(BedsideFloor.choose(center,1,0,(x,z,y)->Double.NaN,at->true)==null);
+        check(BedsideFloor.choose(center,1,0,(x,z,y)->y,at->false)==null);
+        System.out.println("PASS: Bedside positions, four orientations, slabs, missing support, uneven edges, blocked room");
         var head=new org.bukkit.Location(null,-9.5,65,41.5);
         for(int[] dir:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}){
             var landing=BedLanding.choose(head,dir[0],dir[1],.5625,l->true);

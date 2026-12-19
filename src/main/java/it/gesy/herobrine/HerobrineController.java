@@ -1628,15 +1628,32 @@ public final class HerobrineController implements Listener {
             }
         }
         if(fallback==null) fallback=base.clone().add(base.getDirection().setY(0).multiply(1.25));
-        actor.npcLocation=fallback;
-        actor.createNpc(fallback);
+        return actor.spawnPrivateDream(p,fallback);
+    }
+    HerobrineController bedsideActor(Player p,Location bed){
+        if(!supportsImpostor(p))throw new IllegalStateException("Incompatible dream mannequin protocol");
+        Location at=BedsideFloor.find(bed,p.getEyeLocation());
+        if(at==null)return null;
+        var actor=new HerobrineController(this);
+        actor.target=p;
+        at.setYaw(yawToward(at,p.getEyeLocation()));
+        return actor.spawnPrivateDream(p,at);
+    }
+    boolean bedsideSupported(Location bed){return BedsideFloor.supported(bed,npcLocation);}
+    void vanishBedside(){
+        hideDream(true);
+        playVanishSound(target,npcLocation);
+    }
+    private HerobrineController spawnPrivateDream(Player p,Location fallback){
+        npcLocation=fallback;
+        createNpc(fallback);
         Object ch=PacketEvents.getAPI().getPlayerManager().getChannel(p);
-        if(actor.npc==null || ch==null)throw new IllegalStateException("Missing nightmare actor or channel");
+        if(npc==null || ch==null)throw new IllegalStateException("Missing nightmare actor or channel");
         try{
-            actor.npc.spawnMannequin(ch);
-            actor.faceTarget();
-            return actor;
-        }catch(RuntimeException e){actor.npc.despawnAll();throw e;}
+            npc.spawnMannequin(ch);
+            faceTarget();
+            return this;
+        }catch(RuntimeException e){npc.despawnAll();throw e;}
     }
     boolean dreamVisible(){return hasClearAttackPath();}
     void dreamLook(){faceTarget();}

@@ -31,10 +31,13 @@ final class DreamClock {
             settings.put(k.path+"duration-seconds",k.seconds);
         }
         settings.put(L+"world-name","herobrine_limbo");
+        settings.put(L+"preload",true);
+        settings.put(L+"refresh-minutes",15);
         settings.put(L+"copy-timeout-seconds",600);
         settings.put(L+"stabilization-seconds",2);
         settings.put(L+"preparation-timeout-seconds",30);
         settings.put(L+"hunting.start-after-seconds",90);
+        settings.put(L+"nether-fog",true);
         settings.put(L+"nether-sounds",true);
         settings.put(L+"ash-particles",true);
         settings.put(L+"sleeping-clone",true);
