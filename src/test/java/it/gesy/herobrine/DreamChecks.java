@@ -25,6 +25,20 @@ public final class DreamChecks {
             check(!new String(in.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1).contains("TimeSkipEvent$SkipReason"));
         }
         System.out.println("PASS: legacy and clock skip reasons, commands ignored, no stale enum reference");
+        var smoke=new BedsideSmoke();
+        int bursts=0;
+        for(int tick=0;tick<=300;tick++){
+            long now=tick*50_000_000L;
+            if(tick==160 || tick==260)smoke.start(now);
+            boolean due=smoke.due(now);
+            check(due==((tick>=160 && tick<180 || tick>=260 && tick<280) && tick%2==0));
+            check(!smoke.due(now));
+            if(due)bursts++;
+        }
+        check(bursts==20);
+        smoke.start(seconds(9));
+        check(smoke.due(seconds(9)) && smoke.due(seconds(10)-1) && !smoke.due(seconds(10)));
+        System.out.println("PASS: Bedside private smoke timing at spawn and roar, two one-second windows, no duplicates");
         var cache=new LimboStandby<String>();
         var removed=new java.util.ArrayList<String>();
         check(cache.due(0,15));

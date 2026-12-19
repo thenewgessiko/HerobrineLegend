@@ -1412,8 +1412,16 @@ public final class HerobrineController implements Listener {
         if (npcLocation == null || !plugin.getConfig().getBoolean("herobrine.appearance.manifestation-smoke.enabled", true)) return;
         boolean hunting = mode == Mode.ATTACK_WINDUP || mode == Mode.ATTACKING;
         if (!manifestationDue(plugin.getConfig(),hunting,modeTicks)) return;
+        emitSmokeAtActor(mode == Mode.MIRROR ? target::spawnParticle : npcLocation.getWorld()::spawnParticle);
+    }
+
+    void bedsideSmoke(){
+        if(npcLocation!=null && plugin.getConfig().getBoolean("herobrine.appearance.manifestation-smoke.enabled",true))
+            emitSmokeAtActor(target::spawnParticle);
+    }
+
+    private void emitSmokeAtActor(ParticleSink smoke){
         World world = npcLocation.getWorld();
-        ParticleSink smoke = mode == Mode.MIRROR ? target::spawnParticle : world::spawnParticle;
         int around = Math.max(0, plugin.getConfig().getInt("herobrine.appearance.manifestation-smoke.around-herobrine-count", 2));
         if (around > 0) smoke.emit(Particle.SMOKE, npcLocation.clone().add(0, 0.9, 0), around, 0.28, 0.65, 0.28, 0.003);
         int count = Math.max(0, plugin.getConfig().getInt("herobrine.appearance.manifestation-smoke.ground-particle-count", 65));

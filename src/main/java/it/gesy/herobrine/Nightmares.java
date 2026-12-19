@@ -262,6 +262,7 @@ final class Nightmares implements Listener {
                 retryAt=tick+3;
             }
         }
+        final BedsideSmoke bedsideSmoke=new BedsideSmoke();
         int previous=-1,nextSearch;
         LimboSequence sequence;
         Location previousSpot;
@@ -298,7 +299,10 @@ final class Nightmares implements Listener {
             long elapsed=now-created;
             if(elapsed>=duration){finish(true);return;}
             int f=(int)(elapsed*kind.seconds*20/duration);
-            if(previous==f)return;
+            if(previous==f){
+                if(kind==BEDSIDE && actor!=null && bedsideSmoke.due(now))actor.bedsideSmoke();
+                return;
+            }
             if(previous<0){
                 p.setPlayerTime(18000,false);
                 if(kind==PARALYSIS)rise();
@@ -318,10 +322,16 @@ final class Nightmares implements Listener {
                     if(actor==null && f>=nextSearch){
                         nextSearch=f+5;
                         actor=live.bedsideActor(p,bed);
+                        if(actor!=null)bedsideSmoke.start(now);
                     }
                     if(actor!=null){
                         if(f>=220 && f<260)actor.dreamPitch((f-220)*1.5f);
-                        if(f>=260 && previous<260){actor.dreamPitch(0);sound("entity.warden.roar",.65f);}
+                        if(f>=260 && previous<260){
+                            actor.dreamPitch(0);
+                            sound("entity.warden.roar",.65f);
+                            bedsideSmoke.start(now);
+                        }
+                        if(bedsideSmoke.due(now))actor.bedsideSmoke();
                     }
                 }
                 if(previous<280 && f>=280)dark(PotionEffectType.BLINDNESS,20);
