@@ -75,10 +75,11 @@ public final class HerobrineController implements Listener {
     private String npcTeamName;
     private int jumpTicksRemaining;
     private double verticalVelocity;
-    // One global NPC, independent cooldowns and hunt progress per player.
-    private long nextGlobalAppearanceAt;
-    private long midpointSoundAt = -1L;
-    private boolean midpointSoundPlayed = true;
+    private final EncounterCooldown cooldown=new EncounterCooldown();
+    void afterWake(Player player){
+        // The nightmare task runs before this tick's encounter task.
+        if(state.isActive())cooldown.woke(player.getUniqueId(),encounterClockTicks+1);
+    }
     private final Soundscape midpointSoundscape;
     private final Map<UUID, Integer> completedHunts = new HashMap<>();
     private UUID lastSelectedTarget;
@@ -120,8 +121,7 @@ public final class HerobrineController implements Listener {
     /** Called by the ritual manager so deactivation is visible immediately. */
     public void deactivateImmediately() {
         huntingAppearanceInProgress = false;
-        nextGlobalAppearanceAt = encounterClockTicks;
-        midpointSoundPlayed = true;
+        cooldown.clear();
         completedHunts.clear();
         lastSelectedTarget = null;
         despawn();
@@ -196,12 +196,12 @@ public final class HerobrineController implements Listener {
 
     private void tick() {
         encounterClockTicks++;
+        if(encounterClockTicks%20==0)cooldown.expire(encounterClockTicks);
         long stalkingInterval = Math.max(1, plugin.getConfig().getInt("herobrine.stalking.check-interval-ticks", 300));
         boolean stalkingSlot = encounterClockTicks >= nextStalkingAttemptAt;
         if (!state.isActive()) {
             huntingAppearanceInProgress = false;
-            nextGlobalAppearanceAt = encounterClockTicks;
-            midpointSoundPlayed = true;
+            cooldown.clear();
             completedHunts.clear();
             lastSelectedTarget = null;
             if (npc != null || possession != null) despawn(possession == null);
@@ -228,11 +228,8 @@ public final class HerobrineController implements Listener {
             if (stalkingSlot) {
                 nextStalkingAttemptAt = encounterClockTicks + stalkingInterval;
             }
-            if (!midpointSoundPlayed && encounterClockTicks >= midpointSoundAt) {
-                midpointSoundPlayed = true;
-                playGlobalCooldownMidpoint();
-            }
-            if (encounterClockTicks >= nextGlobalAppearanceAt) tryStartNextEligibleEncounter();
+            if(cooldown.takeMidpoint(encounterClockTicks)) playGlobalCooldownMidpoint();
+            if(cooldown.ready(encounterClockTicks)) tryStartNextEligibleEncounter();
             return;
         }
 
@@ -396,7 +393,8 @@ public final class HerobrineController implements Listener {
         if (anchor == null || anchor.getWorld() == null || horrorManager == null) return;
         List<Player> candidates = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
+            if (!cooldown.eligible(player.getUniqueId(),encounterClockTicks)
+                    || plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || horrorManager.getFear(player) < plugin.getConfig().getInt("herobrine.stalking.min-fear-to-appear", 30)) continue;
             candidates.add(player);
@@ -422,7 +420,8 @@ public final class HerobrineController implements Listener {
         if (anchor == null || anchor.getWorld() == null || horrorManager == null) return;
         List<Player> candidates = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
+            if (!cooldown.eligible(player.getUniqueId(),encounterClockTicks)
+                    || plugin.dreaming(player) || !player.getWorld().equals(anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || horrorManager.getFear(player) < plugin.getConfig().getInt("herobrine.stalking.min-fear-to-appear", 30)) continue;
             candidates.add(player);
@@ -1472,9 +1471,7 @@ public final class HerobrineController implements Listener {
         if (npc != null || possession != null) {
             // Every real disappearance starts a 30-second GLOBAL cooldown.
             // One guaranteed, target-local sound is scheduled at the 15-second midpoint.
-            nextGlobalAppearanceAt = encounterClockTicks + 600L;
-            midpointSoundAt = encounterClockTicks + 300L;
-            midpointSoundPlayed = false;
+            cooldown.restart(encounterClockTicks);
         }
         if (possession != null) {
             Possession ending=possession;

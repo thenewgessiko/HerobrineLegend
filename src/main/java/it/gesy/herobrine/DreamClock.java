@@ -6,7 +6,7 @@ import org.bukkit.configuration.ConfigurationSection;
 final class DreamClock {
     enum Kind {
         REST("restless-sleep",65,99,8), BEDSIDE("the-bedside",100,134,15),
-        LIMBO("the-limbo",135,169,60), PARALYSIS("sleep-paralysis",170,199,20);
+        LIMBO("the-limbo",135,169,120), PARALYSIS("sleep-paralysis",170,199,20);
         final String path;
         final int min,max,seconds;
         Kind(String key,int min,int max,int seconds){
@@ -34,11 +34,20 @@ final class DreamClock {
         settings.put(L+"copy-radius",64);
         settings.put(L+"stabilization-seconds",2);
         settings.put(L+"preparation-timeout-seconds",30);
-        settings.put(L+"hunting.start-after-seconds",30);
+        settings.put(L+"hunting.start-after-seconds",90);
         settings.put(L+"nether-sounds",true);
         settings.put(L+"ash-particles",true);
         settings.put(L+"sleeping-clone",true);
         boolean changed=false;
+        if(c.getInt(L+"timing-version",1)<2){
+            // Upgrade the old stock pair once. Leave customized pairs untouched.
+            if(c.getInt(L+"duration-seconds",60)==60 && c.getInt(L+"hunting.start-after-seconds",30)==30){
+                c.set(L+"duration-seconds",120);
+                c.set(L+"hunting.start-after-seconds",90);
+            }
+            c.set(L+"timing-version",2);
+            changed=true;
+        }
         for(var e:settings.entrySet()) if(!c.contains(e.getKey())){
             c.set(e.getKey(),e.getValue()); changed=true;
         }
@@ -54,9 +63,9 @@ final class DreamClock {
         created=now;
         timeout=seconds(Math.clamp(c.getInt(L+"preparation-timeout-seconds",30),5,180));
         delay=seconds(Math.clamp(c.getInt(L+"stabilization-seconds",2),0,10));
-        int duration=Math.clamp(c.getInt(L+"duration-seconds",60),2,300);
+        int duration=Math.clamp(c.getInt(L+"duration-seconds",120),2,300);
         length=seconds(duration);
-        hunt=seconds(Math.clamp(c.getInt(L+"hunting.start-after-seconds",30),1,duration-1));
+        hunt=seconds(Math.clamp(c.getInt(L+"hunting.start-after-seconds",90),1,duration-1));
     }
     static long seconds(int n){return TimeUnit.SECONDS.toNanos(n);}
     synchronized void transferring(){phase=Phase.WAITING;}

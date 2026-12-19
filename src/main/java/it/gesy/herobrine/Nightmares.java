@@ -133,6 +133,7 @@ final class Nightmares implements Listener {
             p.setFallDistance(0);
             p.saveData();
             Files.deleteIfExists(file(p));
+            live.afterWake(p);
             recovering.remove(p.getUniqueId());
         }catch(Exception ex){if(tick%100==0)plugin.getLogger().warning("Pending return for "+p.getName()+": "+ex);}
     }
@@ -276,8 +277,10 @@ final class Nightmares implements Listener {
                 p.spawnParticle(Particle.ASH,p.getEyeLocation(),22,6,3,6,.02);
             if(plugin.getConfig().getBoolean(DreamClock.L+"nether-sounds",true) && f%160==0)
                 sound("ambient.nether_wastes.mood",.75f);
-            if(f>=300 && f<500)steps(f,Math.max(1,11-(f-300)/20.0));
-            if(f>=500 && phase!=DreamClock.Phase.CHASING)beat(f-500,18);
+            // Keep the build-up in the last 15 seconds before the chase.
+            int cue=f-(int)(clock.hunt/50_000_000L)+300;
+            if(cue>=0 && cue<200)steps(cue,Math.max(1,11-cue/20.0));
+            if(cue>=200 && phase!=DreamClock.Phase.CHASING)beat(cue-200,18);
             if(phase==DreamClock.Phase.CHASING){
                 if(actor==null){actor=live.dreamActor(p,java.util.concurrent.ThreadLocalRandom.current().nextInt(8,13),null);sound("ambient.cave",.55f);}
                 if(actor.dreamMove(.32)){sound("entity.enderman.teleport",.6f);finish(true);return;}
@@ -321,6 +324,7 @@ final class Nightmares implements Listener {
                     }
                 }
             }finally{
+                if(normal && kind!=LIMBO)live.afterWake(p);
                 if(area!=null)area.release();
                 if(kind==LIMBO && Files.exists(file(p)))recover(p);
             }
@@ -362,7 +366,19 @@ final class Nightmares implements Listener {
     @EventHandler public void pickup(EntityPickupItemEvent e){if(protectedPlayer(e.getEntity()))e.setCancelled(true);}
     @EventHandler public void eat(PlayerItemConsumeEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void command(PlayerCommandPreprocessEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
-    @EventHandler public void interact(PlayerInteractEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
+    @EventHandler(priority=EventPriority.HIGHEST)
+    public void interact(PlayerInteractEvent e){
+        if(!protectedPlayer(e.getPlayer()))return;
+        Session s=sessions.get(e.getPlayer().getUniqueId());
+        Block b=e.getClickedBlock();
+        if(s!=null && s.kind==LIMBO && s.started && b!=null && s.area.contains(b.getLocation())
+                && LimboControls.permitted(b.getType().name(),e.getAction())){
+            // Preserve other plugins' block denials and vanilla iron door behavior.
+            if(e.getAction()==Action.RIGHT_CLICK_BLOCK)e.setUseItemInHand(Event.Result.DENY);
+            return;
+        }
+        e.setCancelled(true);
+    }
     @EventHandler public void entity(PlayerInteractEntityEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void swap(PlayerSwapHandItemsEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void destroy(BlockBreakEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
@@ -371,6 +387,20 @@ final class Nightmares implements Listener {
     @EventHandler public void flow(BlockFromToEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
     @EventHandler public void fire(BlockIgniteEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
     @EventHandler public void burn(EntityCombustEvent e){if(protectedPlayer(e.getEntity()))e.setCancelled(true);}
-    @EventHandler public void physics(BlockPhysicsEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
+    @EventHandler public void physics(BlockPhysicsEvent e){
+        Block b=e.getBlock();
+        if(b.getWorld()!=limbo.world)return;
+        if(LimboControls.circuit(b.getType().name())){
+            for(Session s:sessions.values()){
+                if(s.kind==LIMBO && s.started && s.area.contains(b.getLocation()))return;
+            }
+        }
+        e.setCancelled(true);
+    }
+    @EventHandler public void pistonPush(BlockPistonExtendEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
+    @EventHandler public void pistonPull(BlockPistonRetractEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
+    @EventHandler public void dispense(BlockDispenseEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
+    @EventHandler public void bucketIn(PlayerBucketFillEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
+    @EventHandler public void bucketOut(PlayerBucketEmptyEvent e){if(protectedPlayer(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void explode(BlockExplodeEvent e){if(e.getBlock().getWorld()==limbo.world)e.setCancelled(true);}
 }

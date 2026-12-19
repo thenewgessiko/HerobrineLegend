@@ -18,10 +18,11 @@ nightmares:
     max-fear: 134
     duration-seconds: 15
   the-limbo:
+    timing-version: 2
     enabled: true
     min-fear: 135
     max-fear: 169
-    duration-seconds: 60
+    duration-seconds: 120
     world-name: herobrine_limbo
     copy-radius: 64
     stabilization-seconds: 2
@@ -30,7 +31,7 @@ nightmares:
     ash-particles: true
     sleeping-clone: true
     hunting:
-      start-after-seconds: 30
+      start-after-seconds: 90
   sleep-paralysis:
     enabled: true
     min-fear: 170

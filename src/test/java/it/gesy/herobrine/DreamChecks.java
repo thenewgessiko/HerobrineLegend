@@ -5,6 +5,7 @@ import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
 import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.File;
+import static org.bukkit.event.block.Action.*;
 import static it.gesy.herobrine.DreamClock.Phase.*;
 import static it.gesy.herobrine.DreamClock.seconds;
 
@@ -28,6 +29,69 @@ public final class DreamChecks {
         config.set(DreamClock.L+"copy-radius",36);
         check(DreamClock.install(config) && !DreamClock.install(config));
         check(config.getInt(DreamClock.L+"copy-radius")==36);
+        var old=new YamlConfiguration();
+        old.set(DreamClock.L+"duration-seconds",60);
+        old.set(DreamClock.L+"hunting.start-after-seconds",30);
+        check(DreamClock.install(old));
+        var migrated=new DreamClock(0,old);
+        check(migrated.length==seconds(120) && migrated.hunt==seconds(90));
+        old.set(DreamClock.L+"duration-seconds",60);
+        old.set(DreamClock.L+"hunting.start-after-seconds",30);
+        check(!DreamClock.install(old) && new DreamClock(0,old).length==seconds(60));
+        old.set(DreamClock.L+"timing-version",null);
+        old.set(DreamClock.L+"duration-seconds",80);
+        check(DreamClock.install(old) && new DreamClock(0,old).length==seconds(80));
+        var gate=new EncounterCooldown();
+        check(gate.ready(0));
+        var sleeper=java.util.UUID.randomUUID();
+        var awake=java.util.UUID.randomUUID();
+        // Wake 10 seconds into an existing cooldown. The other player still gets
+        // the original midpoint at 15s and is eligible for the encounter at 30s.
+        gate.restart(0);
+        gate.woke(sleeper,200);
+        for(int tick=200;tick<800;tick++){
+            if(tick%20==0)gate.expire(tick);
+            check(!gate.eligible(sleeper,tick) && gate.eligible(awake,tick));
+            check(gate.takeMidpoint(tick)==(tick==300));
+            check(gate.ready(tick)==(tick>=600));
+        }
+        check(gate.eligible(sleeper,800));
+        // Expired global timer, staggered wakeups and a later real disappearance.
+        gate.woke(sleeper,900);
+        check(gate.ready(900) && gate.eligible(awake,900) && !gate.eligible(sleeper,900));
+        gate.woke(awake,1000);
+        gate.restart(1100);
+        check(gate.eligible(sleeper,1500) && !gate.eligible(awake,1500));
+        check(gate.eligible(awake,1600) && !gate.ready(1600) && gate.ready(1700));
+        gate.woke(sleeper,1800);
+        gate.clear();
+        check(gate.ready(1800) && gate.eligible(sleeper,1800));
+        gate.restart(0);
+        check(gate.ready(2400));
+        gate.restart(2400);
+        for(int i=0;i<600;i++){
+            check(!gate.ready(2400+i));
+            check(gate.takeMidpoint(2400+i)==(i==300));
+        }
+        check(gate.ready(3000));
+        gate.restart(3000);
+        gate.restart(3100);
+        check(!gate.takeMidpoint(3300) && gate.takeMidpoint(3400) && !gate.takeMidpoint(3401));
+        check(!gate.ready(3600) && gate.ready(3700));
+        gate.clear();
+        check(gate.ready(0) && !gate.takeMidpoint(4000));
+        for(String t:new String[]{"OAK_DOOR","WAXED_COPPER_DOOR","BIRCH_TRAPDOOR","BAMBOO_FENCE_GATE","LEVER","STONE_BUTTON"}){
+            check(LimboControls.permitted(t,RIGHT_CLICK_BLOCK) && LimboControls.circuit(t));
+            check(!LimboControls.permitted(t,LEFT_CLICK_BLOCK));
+        }
+        for(String t:new String[]{"STONE_PRESSURE_PLATE","HEAVY_WEIGHTED_PRESSURE_PLATE","TRIPWIRE"})
+            check(LimboControls.permitted(t,PHYSICAL) && LimboControls.circuit(t));
+        for(String t:new String[]{"IRON_DOOR","IRON_TRAPDOOR","REDSTONE_WIRE","REPEATER"})
+            check(!LimboControls.permitted(t,RIGHT_CLICK_BLOCK) && LimboControls.circuit(t));
+        for(String t:new String[]{"RED_BED","CHEST","TNT","DISPENSER","PISTON","DIRT","RESPAWN_ANCHOR","FARMLAND"}){
+            check(!LimboControls.circuit(t));
+            for(var action:org.bukkit.event.block.Action.values())check(!LimboControls.permitted(t,action));
+        }
         var a=new DreamClock(0,c);
         var b=new DreamClock(0,c);
         a.transferring();a.sent(18);a.accepted(17,seconds(7));
@@ -41,17 +105,17 @@ public final class DreamChecks {
         check(a.advance(seconds(16)-1)==STABILIZING);
         check(a.advance(seconds(16))==EXPLORING);
         check(b.advance(seconds(30))==TIMEOUT);
-        check(a.advance(seconds(46)-1)==EXPLORING);
-        check(a.advance(seconds(46))==CHASING);
-        check(a.advance(seconds(76)-1)==CHASING);
-        check(a.advance(seconds(76))==WAKE);
+        check(a.advance(seconds(106)-1)==EXPLORING);
+        check(a.advance(seconds(106))==CHASING);
+        check(a.advance(seconds(136)-1)==CHASING);
+        check(a.advance(seconds(136))==WAKE);
         for(int i=0;i<200;i++){
             var clock=new DreamClock(0,c);
             clock.transferring();clock.sent(i);clock.accepted(i,seconds(i%25));
             clock.ready(seconds(i%25),false);
             long start=seconds(i%25+2)+i*300000L;
             check(clock.advance(start)==EXPLORING);
-            check(clock.elapsed(start)==0 && clock.advance(start+seconds(61))==WAKE);
+            check(clock.elapsed(start)==0 && clock.advance(start+seconds(121))==WAKE);
         }
         var slow=new DreamClock(0,c);
         slow.transferring();slow.sent(2);slow.accepted(2,seconds(3));
@@ -67,6 +131,6 @@ public final class DreamChecks {
         check(meta.stream().anyMatch(d->d.getIndex()==6 && d.getValue().toString().equals("SLEEPING")));
         clone.despawnAll();
         check(clone.getChannels().isEmpty());
-        System.out.println("PASS: nightmare boundaries, migration, independent clocks, stale confirmations, 30/60s and sleeper metadata");
+        System.out.println("PASS: nightmare boundaries, migration, independent clocks, stale confirmations, 90/120s, global cooldown, two-player wake protection, controls and sleeper metadata");
     }
 }
