@@ -300,7 +300,7 @@ final class Nightmares implements Listener {
             if(elapsed>=duration){finish(true);return;}
             int f=(int)(elapsed*kind.seconds*20/duration);
             if(previous==f){
-                if(kind==BEDSIDE && actor!=null && bedsideSmoke.due(now))actor.bedsideSmoke();
+                if(kind==BEDSIDE && actor!=null)actor.bedsideSmoke(bedsideSmoke,now);
                 return;
             }
             if(previous<0){
@@ -322,16 +322,16 @@ final class Nightmares implements Listener {
                     if(actor==null && f>=nextSearch){
                         nextSearch=f+5;
                         actor=live.bedsideActor(p,bed);
-                        if(actor!=null)bedsideSmoke.start(now);
+                        if(actor!=null)bedsideSmoke.start(now,false);
                     }
                     if(actor!=null){
                         if(f>=220 && f<260)actor.dreamPitch((f-220)*1.5f);
                         if(f>=260 && previous<260){
                             actor.dreamPitch(0);
                             sound("entity.warden.roar",.65f);
-                            bedsideSmoke.start(now);
+                            bedsideSmoke.start(now,true);
                         }
-                        if(bedsideSmoke.due(now))actor.bedsideSmoke();
+                        actor.bedsideSmoke(bedsideSmoke,now);
                     }
                 }
                 if(previous<280 && f>=280)dark(PotionEffectType.BLINDNESS,20);

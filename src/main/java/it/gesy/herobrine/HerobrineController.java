@@ -1415,15 +1415,20 @@ public final class HerobrineController implements Listener {
         emitSmokeAtActor(mode == Mode.MIRROR ? target::spawnParticle : npcLocation.getWorld()::spawnParticle);
     }
 
-    void bedsideSmoke(){
-        if(npcLocation!=null && plugin.getConfig().getBoolean("herobrine.appearance.manifestation-smoke.enabled",true))
-            emitSmokeAtActor(target::spawnParticle);
+    void bedsideSmoke(BedsideSmoke smoke,long now){
+        if(npcLocation==null || !plugin.getConfig().getBoolean("herobrine.appearance.manifestation-smoke.enabled",true))return;
+        smoke.pulse(now,()->emitSmokeAtActor(target::spawnParticle,true),(x,y,z,speed)->{
+            // A count of zero sends a single directed particle to the dreamer.
+            Location origin=npcLocation.clone().add(.18*x,1.1+.18*y,.18*z);
+            target.spawnParticle(Particle.LARGE_SMOKE,origin,0,x,y,z,speed);
+        });
     }
 
-    private void emitSmokeAtActor(ParticleSink smoke){
+    private void emitSmokeAtActor(ParticleSink smoke){emitSmokeAtActor(smoke,false);}
+    private void emitSmokeAtActor(ParticleSink smoke,boolean feet){
         World world = npcLocation.getWorld();
         int around = Math.max(0, plugin.getConfig().getInt("herobrine.appearance.manifestation-smoke.around-herobrine-count", 2));
-        if (around > 0) smoke.emit(Particle.SMOKE, npcLocation.clone().add(0, 0.9, 0), around, 0.28, 0.65, 0.28, 0.003);
+        if (around > 0) smoke.emit(Particle.SMOKE, npcLocation.clone().add(0, feet?.12:.9, 0), around, .28, feet?.05:.65, .28, .003);
         int count = Math.max(0, plugin.getConfig().getInt("herobrine.appearance.manifestation-smoke.ground-particle-count", 65));
         double radius = Math.max(0, plugin.getConfig().getDouble("herobrine.appearance.manifestation-smoke.ground-radius", 5.0));
         java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
