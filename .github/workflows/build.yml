@@ -26,6 +26,6 @@ jobs:
       - name: Upload plugin JAR
         uses: actions/upload-artifact@v6
         with:
-          name: HerobrineLegend-0.4.5-dev20
+          name: HerobrineLegend-0.4.5-dev21
           path: target/herobrinelegend-*.jar
           if-no-files-found: error

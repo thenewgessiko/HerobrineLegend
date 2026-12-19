@@ -913,9 +913,13 @@ public final class HerobrineController implements Listener {
 
     // Search loaded columns around the player's feet, never the dimension roof.
     private Location visibleGround(Player player,int min,int max,boolean forward, Limbo.Area area){
+        return visibleGround(player,min,max,forward,area,null);
+    }
+    private Location visibleGround(Player player,int min,int max,boolean forward, Limbo.Area area,Location avoid){
         Location origin=player.getLocation(),eye=player.getEyeLocation();
         World w=origin.getWorld();
         double heading=forward?origin.getYaw():random.nextDouble()*360;
+        if(avoid!=null)heading=yawToward(avoid,origin);
         for(int pass=0;pass<(forward?2:1);pass++){
             for(int r=max;r>=min;r--){
                 for(int i=pass==0?0:5;i<(forward && pass==0?5:16);i++){
@@ -928,6 +932,8 @@ public final class HerobrineController implements Listener {
                         if(y<=w.getMinHeight() || y+1>=w.getMaxHeight())continue;
                         Location at=new Location(w,x+.5,y,z+.5);
                         if(area!=null && !area.contains(at))continue;
+                        if(avoid!=null && (avoid.distanceSquared(at)<4 ||
+                                origin.distanceSquared(at)>=origin.distanceSquared(avoid)))continue;
                         if(!isSafe(at) || !hasRoom(at) || at.getBlock().isLiquid()
                                 || w.getBlockAt(x,y+1,z).isLiquid())continue;
                         var floor=w.getBlockAt(x,y-1,z);
@@ -1602,10 +1608,46 @@ public final class HerobrineController implements Listener {
         body.setLocation(toPacketLocation(bed));
         return body;
     }
-    HerobrineController limboActor(Player p,Limbo.Area area){
-        Location spot=visibleGround(p,2,8+random.nextInt(5),true,area);
-        if(spot==null)spot=visibleGround(p,1,1,true,area);
-        return spot==null?null:dreamActor(p,0,spot);
+    HerobrineController limboActor(Player p,Limbo.Area area,Location avoid){
+        Location spot=visibleGround(p,2,avoid==null?8+random.nextInt(5):5,true,area,avoid);
+        if(spot==null)spot=visibleGround(p,1,1,true,area,avoid);
+        if(spot==null || !hasSupport(spot))return null;
+        return dreamActor(p,0,spot);
+    }
+    Location limboPosition(){return npcLocation.clone();}
+    double limboDistance(){return npcLocation.distance(target.getLocation());}
+    boolean limboGaze(){return isTargetLookingAtHerobrine();}
+    void limboSmoke(boolean hunting,int age){
+        mode=hunting?Mode.ATTACKING:Mode.STALKING;
+        modeTicks=age+2;
+        emitManifestationSmoke();
+        if(!hunting)emitPresenceParticles();
+    }
+    void limboVanish(boolean stared){
+        hideDream(true);
+        playVanishSound(target,npcLocation);
+        if(stared)target.playSound(npcLocation,Sound.ENTITY_ENDERMAN_STARE,1f,.60f);
+    }
+    void limboScare(Limbo.Area area){
+        Location feet=target.getLocation();
+        Vector forward=feet.getDirection().setY(0);
+        if(forward.lengthSquared()<.001)forward=new Vector(0,0,1);
+        Location close=feet.clone().add(forward.normalize());
+        if(!hasRoom(close) || !area.contains(close) || !hasSupport(close)
+                || target.getWorld().rayTraceBlocks(target.getEyeLocation(),forward,1)!=null)
+            close=visibleGround(target,1,1,true,area);
+        if(close==null)close=feet;
+        close.setYaw(yawToward(close,target.getEyeLocation()));
+        close.setPitch(0);
+        Object channel=PacketEvents.getAPI().getPlayerManager().getChannel(target);
+        if(channel==null)throw new IllegalStateException("Missing Limbo viewer");
+        npc.despawnAll();
+        npcLocation=close;
+        npc.setLocation(toPacketLocation(close));
+        npc.spawnMannequin(channel);
+        faceTarget();
+        // Keep real health and Fear untouched in dreams.
+        applyStalkingContactEffects(target,false);
     }
     HerobrineController dreamActor(Player p,int distance,Location preferred){
         if(!supportsImpostor(p))throw new IllegalStateException("Incompatible dream mannequin protocol");

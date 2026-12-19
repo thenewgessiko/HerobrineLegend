@@ -262,7 +262,9 @@ final class Nightmares implements Listener {
                 retryAt=tick+3;
             }
         }
-        int previous=-1,nextSearch,appeared,hiddenSince=-1;
+        int previous=-1,nextSearch;
+        LimboSequence sequence;
+        Location previousSpot;
         Session(Player p,Location bed,DreamClock.Kind kind){
             this.p=p;this.id=p.getUniqueId();this.bed=bed;this.kind=kind;
             oldTime=p.getPlayerTimeOffset();relative=p.isPlayerTimeRelative();
@@ -379,6 +381,7 @@ final class Nightmares implements Listener {
                         sky.enter(id,area.world.getKey().toString());
                     else plugin.getLogger().warning("Limbo sky skipped: custom world height");
                 }
+                sequence=new LimboSequence(plugin.getConfig(),clock);
                 clock.transferring();
                 packets.pending.put(id,clock);
                 internal=true;
@@ -412,34 +415,32 @@ final class Nightmares implements Listener {
             int cue=f-(int)(clock.hunt/50_000_000L)+300;
             if(cue>=0 && cue<200)steps(cue,Math.max(1,11-cue/20.0));
             if(cue>=200 && phase!=DreamClock.Phase.CHASING)beat(cue-200,18);
-            if(phase==DreamClock.Phase.CHASING){
-                if(actor!=null){
-                    if(actor.dreamVisible())hiddenSince=-1;
-                    else if(hiddenSince<0)hiddenSince=f;
-                    else if(f-hiddenSince>=40){
-                        actor.hideDream(false);
-                        actor=null;
-                        hiddenSince=-1;
-                    }
-                }
-                if(actor==null){
-                    if(f<nextSearch)return;
-                    nextSearch=f+10;
-                    actor=live.limboActor(p,area);
-                    if(actor==null){
-                        if(appeared==0)plugin.getLogger().info("Limbo: looking for visible ground near "+p.getName());
-                        appeared=-1;
-                        return;
-                    }
-                    appeared=f;
-                    sound("ambient.cave",.55f);
-                    plugin.getLogger().info("Limbo MANNEQUIN for "+p.getName()+" at "+(f/20.0)+"s");
-                }
-                // Give the client time to show even a close spawn before the first hit.
-                if(f-appeared<20){actor.dreamLook();previous=f;return;}
-                if(actor.dreamMove(.32)){sound("entity.enderman.teleport",.6f);finish(true);return;}
-            }
             previous=f;
+            var action=sequence.step(f,actor!=null && !sequence.hunting() && actor.limboGaze(),
+                    actor==null || !sequence.hunting() || actor.dreamVisible(),
+                    actor==null?0:actor.limboDistance());
+            switch(action){
+                case WAIT -> {return;}
+                case SPAWN -> {
+                    actor=live.limboActor(p,area,previousSpot);
+                    if(actor==null)return; // retry in this window only
+                    sequence.spawned(f);
+                    sound("ambient.cave",.55f);
+                    plugin.getLogger().info("Limbo "+sequence.at(f)+" MANNEQUIN for "+p.getName()+" at "+(f/20.0)+"s");
+                }
+                case LOOK -> actor.dreamLook();
+                case SCARE -> actor.limboScare(area);
+                case VANISH, STARE, RELOCATE, ESCAPED -> {
+                    if(action==LimboSequence.Action.RELOCATE)previousSpot=actor.limboPosition();
+                    actor.limboVanish(action==LimboSequence.Action.STARE);
+                    actor=null;
+                    return;
+                }
+                case RUN -> {
+                    if(actor.dreamMove(.32)){finish(true);return;}
+                }
+            }
+            actor.limboSmoke(sequence.hunting(),sequence.age(f));
         }
         void syncBody(){
             if(body==null)return;
@@ -470,6 +471,7 @@ final class Nightmares implements Listener {
             try{
                 if(actor!=null){
                     if(normal && kind==BEDSIDE)actor.vanishBedside();
+                    else if(normal && kind==LIMBO)actor.limboVanish(false);
                     else actor.hideDream(normal);
                 }
             }catch(RuntimeException ex){plugin.getLogger().warning("Dream despawn: "+ex);}

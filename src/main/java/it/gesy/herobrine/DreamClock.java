@@ -6,7 +6,7 @@ import org.bukkit.configuration.ConfigurationSection;
 final class DreamClock {
     enum Kind {
         REST("restless-sleep",65,99,8), BEDSIDE("the-bedside",100,134,15),
-        LIMBO("the-limbo",135,169,120), PARALYSIS("sleep-paralysis",170,199,20);
+        LIMBO("the-limbo",135,169,180), PARALYSIS("sleep-paralysis",170,199,20);
         final String path;
         final int min,max,seconds;
         Kind(String key,int min,int max,int seconds){
@@ -36,7 +36,11 @@ final class DreamClock {
         settings.put(L+"copy-timeout-seconds",600);
         settings.put(L+"stabilization-seconds",2);
         settings.put(L+"preparation-timeout-seconds",30);
-        settings.put(L+"hunting.start-after-seconds",90);
+        settings.put(L+"stalking.start-after-seconds",60);
+        settings.put(L+"stalking.aggressive-after-seconds",120);
+        settings.put(L+"stalking.duration-seconds",15);
+        settings.put(L+"hunting.escape-distance",16);
+        settings.put(L+"hunting.start-after-seconds",150);
         settings.put(L+"nether-fog",true);
         settings.put(L+"nether-sounds",true);
         settings.put(L+"ash-particles",true);
@@ -50,6 +54,14 @@ final class DreamClock {
                 c.set(L+"hunting.start-after-seconds",90);
             }
             c.set(L+"timing-version",2);
+            changed=true;
+        }
+        if(c.getInt(L+"timing-version",1)<3){
+            if(c.getInt(L+"duration-seconds",120)==120 && c.getInt(L+"hunting.start-after-seconds",90)==90){
+                c.set(L+"duration-seconds",180);
+                c.set(L+"hunting.start-after-seconds",150);
+            }
+            c.set(L+"timing-version",3);
             changed=true;
         }
         for(var e:settings.entrySet()) if(!c.contains(e.getKey())){
@@ -67,9 +79,9 @@ final class DreamClock {
         created=now;
         timeout=seconds(Math.clamp(c.getInt(L+"preparation-timeout-seconds",30),5,180));
         delay=seconds(Math.clamp(c.getInt(L+"stabilization-seconds",2),0,10));
-        int duration=Math.clamp(c.getInt(L+"duration-seconds",120),2,300);
+        int duration=Math.clamp(c.getInt(L+"duration-seconds",180),2,300);
         length=seconds(duration);
-        hunt=seconds(Math.clamp(c.getInt(L+"hunting.start-after-seconds",90),1,duration-1));
+        hunt=seconds(Math.clamp(c.getInt(L+"hunting.start-after-seconds",150),1,duration-1));
     }
     static long seconds(int n){return TimeUnit.SECONDS.toNanos(n);}
     synchronized void transferring(){phase=Phase.WAITING;}

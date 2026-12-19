@@ -8,6 +8,7 @@ import java.io.File;
 import static org.bukkit.event.block.Action.*;
 import static it.gesy.herobrine.DreamClock.Phase.*;
 import static it.gesy.herobrine.DreamClock.seconds;
+import static it.gesy.herobrine.LimboSequence.Action.*;
 
 public final class DreamChecks {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
@@ -80,13 +81,63 @@ public final class DreamChecks {
         old.set(DreamClock.L+"hunting.start-after-seconds",30);
         check(DreamClock.install(old));
         var migrated=new DreamClock(0,old);
-        check(migrated.length==seconds(120) && migrated.hunt==seconds(90));
+        check(migrated.length==seconds(180) && migrated.hunt==seconds(150));
         old.set(DreamClock.L+"duration-seconds",60);
         old.set(DreamClock.L+"hunting.start-after-seconds",30);
         check(!DreamClock.install(old) && new DreamClock(0,old).length==seconds(60));
         old.set(DreamClock.L+"timing-version",null);
         old.set(DreamClock.L+"duration-seconds",80);
         check(DreamClock.install(old) && new DreamClock(0,old).length==seconds(80));
+        var dev20=new YamlConfiguration();
+        dev20.set(DreamClock.L+"timing-version",2);
+        dev20.set(DreamClock.L+"duration-seconds",120);
+        dev20.set(DreamClock.L+"hunting.start-after-seconds",90);
+        check(DreamClock.install(dev20) && !DreamClock.install(dev20));
+        var limbo=new DreamClock(0,dev20);
+        check(limbo.length==seconds(180) && limbo.hunt==seconds(150));
+        var seq=new LimboSequence(dev20,limbo);
+        check(seq.step(1199,true,true,0)==WAIT);
+        check(seq.step(1200,true,true,0)==SPAWN);
+        seq.spawned(1200);
+        check(seq.step(1201,false,true,5)==LOOK);
+        check(seq.step(1202,true,true,5)==STARE);
+        check(seq.step(1203,true,true,5)==WAIT);
+        check(seq.step(2399,false,true,0)==WAIT);
+        check(seq.step(2400,false,true,0)==SPAWN);
+        seq.spawned(2400);
+        check(seq.step(2401,true,true,6)==SCARE);
+        check(seq.step(2420,false,true,1)==LOOK);
+        check(seq.step(2421,false,true,1)==STARE);
+        check(seq.step(2422,true,true,1)==WAIT);
+        check(seq.step(3000,false,true,0)==SPAWN);
+        seq.spawned(3000);
+        check(seq.step(3019,true,true,1)==LOOK);
+        check(seq.step(3020,true,true,16)==RUN);
+        check(seq.step(3021,false,true,17)==RELOCATE && seq.second());
+        check(seq.step(3022,false,true,0)==SPAWN);
+        seq.spawned(3022);
+        check(seq.step(3041,false,true,3)==LOOK);
+        check(seq.step(3042,false,true,3)==RUN);
+        check(seq.step(3043,false,false,5)==RUN);
+        check(seq.step(3082,false,false,5)==RUN);
+        check(seq.step(3083,false,false,5)==ESCAPED);
+        for(int frame=3084;frame<3600;frame++)check(seq.step(frame,true,true,18)==WAIT);
+        var timed=new LimboSequence(dev20,limbo);
+        for(int f:new int[]{1200,2400}){
+            check(timed.step(f,false,true,6)==SPAWN);
+            timed.spawned(f);
+            check(timed.step(f+299,false,true,6)==LOOK);
+            check(timed.step(f+300,false,true,6)==VANISH);
+        }
+        var late=new LimboSequence(dev20,limbo);
+        check(late.step(2400,false,true,6)==SPAWN);
+        check(late.step(2409,false,true,6)==WAIT);
+        check(late.step(2410,false,true,6)==SPAWN);
+        late.spawned(2410);
+        check(late.step(2699,true,true,6)==SCARE);
+        check(late.step(2700,false,true,1)==LOOK);
+        check(late.step(2719,false,true,1)==STARE);
+        System.out.println("PASS: Dev20 upgrade, private stalks, gaze, timeouts, last-second scare, windup, relocation and final escape");
         var gate=new EncounterCooldown();
         check(gate.ready(0));
         var sleeper=java.util.UUID.randomUUID();
@@ -151,17 +202,17 @@ public final class DreamChecks {
         check(a.advance(seconds(16)-1)==STABILIZING);
         check(a.advance(seconds(16))==EXPLORING);
         check(b.advance(seconds(30))==TIMEOUT);
-        check(a.advance(seconds(106)-1)==EXPLORING);
-        check(a.advance(seconds(106))==CHASING);
-        check(a.advance(seconds(136)-1)==CHASING);
-        check(a.advance(seconds(136))==WAKE);
+        check(a.advance(seconds(166)-1)==EXPLORING);
+        check(a.advance(seconds(166))==CHASING);
+        check(a.advance(seconds(196)-1)==CHASING);
+        check(a.advance(seconds(196))==WAKE);
         for(int i=0;i<200;i++){
             var clock=new DreamClock(0,c);
             clock.transferring();clock.sent(i);clock.accepted(i,seconds(i%25));
             clock.ready(seconds(i%25),false);
             long start=seconds(i%25+2)+i*300000L;
             check(clock.advance(start)==EXPLORING);
-            check(clock.elapsed(start)==0 && clock.advance(start+seconds(121))==WAKE);
+            check(clock.elapsed(start)==0 && clock.advance(start+seconds(181))==WAKE);
         }
         var slow=new DreamClock(0,c);
         slow.transferring();slow.sent(2);slow.accepted(2,seconds(3));
@@ -177,6 +228,6 @@ public final class DreamChecks {
         check(meta.stream().anyMatch(d->d.getIndex()==6 && d.getValue().toString().equals("SLEEPING")));
         clone.despawnAll();
         check(clone.getChannels().isEmpty());
-        System.out.println("PASS: nightmare boundaries, migration, independent clocks, stale confirmations, 90/120s, global cooldown, two-player wake protection, controls and sleeper metadata");
+        System.out.println("PASS: nightmare boundaries, migration, independent clocks, stale confirmations, 150/180s, global cooldown, two-player wake protection, controls and sleeper metadata");
     }
 }

@@ -18,11 +18,15 @@ nightmares:
     max-fear: 134
     duration-seconds: 15
   the-limbo:
-    timing-version: 2
+    timing-version: 3
     enabled: true
     min-fear: 135
     max-fear: 169
-    duration-seconds: 120
+    duration-seconds: 180
+    stalking:
+      start-after-seconds: 60
+      aggressive-after-seconds: 120
+      duration-seconds: 15
     world-name: herobrine_limbo
     # Full disk copy of generated terrain, separate from the playable countdown.
     # Prepare a private world while the ritual is active, even before anyone sleeps.
@@ -38,7 +42,8 @@ nightmares:
     ash-particles: true
     sleeping-clone: true
     hunting:
-      start-after-seconds: 90
+      start-after-seconds: 150
+      escape-distance: 16
   sleep-paralysis:
     enabled: true
     min-fear: 170
