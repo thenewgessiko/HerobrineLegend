@@ -6,8 +6,8 @@
 
 **A multiplayer-aware Herobrine horror plugin for Minecraft servers.**
 
-[![Version](https://img.shields.io/badge/version-0.4.4-darkred)](https://github.com/thenewgessiko/HerobrineLegend/releases)
-![Minecraft](https://img.shields.io/badge/Minecraft-1.21.x-green)
+[![Version](https://img.shields.io/badge/version-0.4.5-darkred)](https://github.com/thenewgessiko/HerobrineLegend/releases)
+![Minecraft](https://img.shields.io/badge/Minecraft-26.2%20%7C%2026.3-green)
 ![PacketEvents](https://img.shields.io/badge/dependency-PacketEvents-orange)
 
 </div>
@@ -18,45 +18,50 @@
 
 **HerobrineLegend** brings a mysterious, player-shaped Herobrine NPC to your world. Summon him through a ritual and experience unsettling sounds, hallucinations, stalking, jumpscares and eventually a full hunt. His behavior changes with each player's **Fear** level.
 
-Unlike simple stalking-only experiences, HerobrineLegend uses **per-player Fear progression** and **one shared NPC** with fair target rotation across eligible players.
+Herobrine chooses one target at a time for shared encounters. Nightmares run separately for each sleeper. Two players can fall asleep side by side and wake up in different copies of their world.
 
-> **Version:** `0.4.4` · **Author:** TheNewGessiko
+**0.4.5** · TheNewGessiko · [Release notes](CHANGELOG.md)
 
-## Features
+## Fear progression
 
-- 👁️ **Packet-based Herobrine NPC** with a player-like appearance and skin.
-- 🧠 **Individual Fear system** from 0 to 100; progression and hunting completion are tracked separately for each player.
-- 🌫️ **Atmospheric events:** eerie sounds and hallucinations before Herobrine begins appearing physically.
-- 👤 **Normal stalking:** Herobrine watches and vanishes when spotted.
-- 😱 **Aggressive stalking:** eye contact can trigger a jumpscare and status effects.
-- 💀 **Hunting:** at maximum Fear, Herobrine chases his target; six completed hunting appearances reset that player's Fear.
-- 👥 **Multiplayer-aware:** one globally shared NPC, one target at a time, with target rotation.
-- ⏱️ **Global appearance cooldown:** 30 seconds after an NPC disappearance, with a guaranteed sound event halfway through (15 seconds).
-- 🔊 **Midpoint audio:** a randomly chosen eerie sound during stalking; a double-pair Warden heartbeat for the selected hunting target.
-- 🔥 **Summoning and banishment ritual**, with visual effects and server-wide titles.
-- ⚙️ **Configurable settings**, administrative commands and tab completion.
-- 🌍 No forced night, weather changes or generated structures.
-
-## Fear phases
-
-| Fear | Behavior |
+| Fear | Default encounter |
 | --- | --- |
-| **0–29** | Individual ambient sounds and hallucinations; no normal physical stalking encounters. |
-| **30–64** | Normal stalking; Herobrine disappears when looked at. |
-| **65–99** | Aggressive stalking and jumpscare behavior. |
-| **100** | Hunting; six completed hunting encounters reset that player's Fear to 0. |
+| 0–29 | Sounds and hallucinations build tension. |
+| 30–64 | Herobrine watches and disappears when spotted. |
+| 65–89 | Nearby land mobs freeze and stare. Normal stalking fills in when no mob is eligible. |
+| 90–119 | Advanced stalking adds movement and pursuit. |
+| 120–144 | The Impostor takes a player's identity and progresses through Observer, Wanderer, Follower and Betrayal. The copied player cannot see it. |
+| 145–199 | Looking at Herobrine can trigger a jumpscare. |
+| 200 | Hunting begins. Six completed hunting appearances reset that player's Fear by default. |
 
-Fear is tracked **per player**. The physical NPC appearance timer is **global**, while low-Fear ambient events use individual timers. An encounter is not guaranteed to spawn immediately at the 30-second mark if its other requirements are not met.
+At exactly **40, 80, 110, 140, 170 or 190** Fear, a private Doppelgänger can take priority. It replays the target's movements with a one-second delay. The plugin checks Fear before awarding points for the encounter.
+
+## Nightmares
+
+By default, each player can have one nightmare per night. Dreams grant no Fear.
+
+| Fear | Dream | Duration |
+| --- | --- | --- |
+| 65–99 | Restless Sleep | 8 s |
+| 100–134 | The Bedside | 15 s |
+| 135–169 | The Limbo | 180 s |
+| 170–199 | Sleep Paralysis | 20 s |
+
+### The Limbo
+
+The plugin captures saved terrain at startup. After changing the world, run `/save-all` as an operator or `save-all` from the console. Wait for `Limbo terrain updated` and, with preloading enabled, `Limbo standby ready`. Routine autosaves leave the snapshot unchanged.
+
+Each sleeper gets a private copy. Stalking starts at 60 seconds, escalates at 120 and turns into a hunt at 150. Disconnecting cancels the dream. The plugin clears temporary region files after the world unloads and keeps the slot directory for reuse. With `preload: true`, one slot can already contain the next copy.
+
+Allow disk space for the snapshot and each simultaneous copy. Leave the ownership files in `plugins/HerobrineLegend/limbo/` intact. If the sky stays normal after a reload and the console reports `missing login registry`, reconnect with Limbo enabled.
 
 ## Requirements
 
-- A compatible **Minecraft Java Edition 1.21.x** plugin server.
-- **PacketEvents** installed as a separate server plugin (**required**).
-- A Java runtime compatible with your server and the distributed JAR.
+- Use matching Minecraft **26.2** or **26.3** server and client protocols for virtual mannequins (776 or 777). The plugin checks both ends.
+- Install **PacketEvents** separately. This project builds against 2.14.0.
+- Use the Java runtime required by your server. Maven compiles the plugin for Java 21 against Spigot API 1.21.8. Build with `mvn clean package` using JDK 21.
 
-**Tested in gameplay:** Purpur (by the project author). The plugin has also been loaded on Paper and Spigot; full feature compatibility across every version/fork is not guaranteed. **Vanilla Minecraft servers do not load Bukkit-style plugins.**
-
-> PacketEvents is declared as a hard dependency in `plugin.yml`. Install a compatible PacketEvents build **before** starting HerobrineLegend. The project currently compiles against PacketEvents `2.14.0`.
+Back up the plugin folder before upgrading from 0.4.4. Check your Fear thresholds after the first startup. The migration raises the old default maximum from 100 to 200.
 
 ## Installation
 
@@ -95,7 +100,7 @@ All commands require the **`herobrinelegend.admin`** permission (granted to oper
 | `/herobrine status` | Show whether Herobrine is summoned. |
 | `/herobrine reload` | Reload plugin configuration. |
 | `/herobrine fear <player>` | Show an online player's Fear level. |
-| `/herobrine setfear <player> <amount>` | Set an online player's Fear (0–100). |
+| `/herobrine setfear <player> <amount>` | Set an online player's Fear (0–200). |
 | `/herobrine jumpscare <player>` | Force a Herobrine appearance near an online player; requires an active ritual. |
 | `/herobrine attack <player>` | Force a short Herobrine attack against an online player; requires an active ritual. |
 
@@ -105,7 +110,7 @@ Tab completion is available for subcommands, player names and Fear values.
 
 Settings are stored in `plugins/HerobrineLegend/config.yml`. The default file includes options for ritual materials, appearance effects, sounds, Fear, stalking, hunting and combat. Some older configuration keys may remain for compatibility; the active behavior is determined by the current implementation.
 
-**Current default behavior:** a **30-second global cooldown** between physical NPC appearances and a **guaranteed midpoint audio cue at 15 seconds**. Hunting audio is exclusive to the selected Fear-100 target.
+For custom skins, place `<nickname>.png` under `plugins/HerobrineLegend/skins/` and reload. By default, MineSkin receives the original and white-eyed versions when signatures are missing. Unlisted textures are public to anyone with the link. Set `doppelganger.upload-to-mineskin: false` to use cached signatures only.
 
 ## Releases and support
 

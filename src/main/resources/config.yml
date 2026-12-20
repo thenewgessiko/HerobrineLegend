@@ -1,11 +1,89 @@
 # ============================================
-# HEROBRINE 1.8 COMPATIBILITY CONFIGURATION
-# Original names/defaults retained; extensions below remain available.
+# HerobrineLegend 0.4.5
+# Legacy keys are retained for existing installations.
 # ============================================
 config-version: 9
+# Private nightmares. One per player per night. Does not grant Fear.
+nightmares:
+  enabled: true
+  once-per-night: true
+  restless-sleep:
+    enabled: true
+    min-fear: 65
+    max-fear: 99
+    duration-seconds: 8
+  the-bedside:
+    enabled: true
+    min-fear: 100
+    max-fear: 134
+    duration-seconds: 15
+  the-limbo:
+    timing-version: 3
+    enabled: true
+    min-fear: 135
+    max-fear: 169
+    duration-seconds: 180
+    stalking:
+      start-after-seconds: 60
+      aggressive-after-seconds: 120
+      duration-seconds: 15
+    world-name: herobrine_limbo
+    # Full disk copy of generated terrain, separate from the playable countdown.
+    # Saved terrain is captured at startup and after an operator or console save-all.
+    # Preload a private playable copy from that snapshot before anyone sleeps.
+    # Each simultaneous dream uses a separate copy. Cleanup keeps the slot directory.
+    preload: true
+    copy-timeout-seconds: 600
+    stabilization-seconds: 2
+    preparation-timeout-seconds: 30
+    # Tint the temporary copy with Nether Wastes and cap its view distance on Paper/Purpur.
+    nether-fog: true
+    nether-sounds: true
+    ash-particles: true
+    sleeping-clone: true
+    hunting:
+      start-after-seconds: 150
+      escape-distance: 16
+  sleep-paralysis:
+    enabled: true
+    min-fear: 170
+    max-fear: 199
+    duration-seconds: 20
+
+
+# Shared mannequin. The copied identity is excluded, even on reconnect.
+# Fear 120 Observer, 125 Wanderer, 130 Follower, 135 Betrayal. Mirror has priority.
+# Timings scale with duration (10-60 seconds). Damage is in health points.
+impostor:
+  enabled: true
+  duration-seconds: 20
+  viewer-radius: 48
+  nametag: true
+  # Live hands and armor, last known visuals on quit, inventory tools selected for the visible block.
+  equipment: true
+  # Read existing offline saves asynchronously, retaining local snapshots as fallback.
+  offline-playerdata: true
+  damage: 1.0
+  effects-seconds: 3
+  lightning: true
+  sounds: true
+  particles: true
+
+# All eligible land mobs in range freeze and watch one player. No suitable mob -> normal stalking.
+# Doppelganger milestones take priority. Radius 2-32, seconds 1-30.
+possession:
+  enabled: true
+  min-fear: 65
+  max-fear: 89
+  radius: 16
+  duration-seconds: 8
+  particles: true
+  sounds: true
 
 engine:
   type: PACKETEVENTS
+  # True requires a mannequin on matching 26.2/26.3 protocols. No silent player NPC fallback.
+  virtual-mannequins: true
   skins:
     herobrine:
       chance: 100
@@ -15,6 +93,7 @@ engine:
       signature: 'ROX1J4x56zzVAd1M34lRtxgmldowgIVCmcIARhaJa2+F6RSeEj5ujVu2aFmXjVRDaslTz5N5d+0xQxIMnAabwefwFxLyp6FBl/UrXg4yZczfdaZhqHeHXzgoKFhuK9ebpuABOehyRb0eRpO7YLoaC9QaS+EpzUA/kRvDPf/mTdJmQgoKIk0fDCCUNwlqpq0MP/59nF4qPPbQ0EMjzjXLNALXPSzJQRMKKMS0+oQwQE0vPlCbqj2vaZGtiM6GnAHKqQU5ZvloR7CnV0umcLuLuRYmE/agWLiK5LCQVTHC3XmG3FE+GRLttyIc0CqHeGjcbVkMZnu1mN71ZIeqneURpEIfltiYNZVBB8gaJUwu7jLVc9TvXCdsI1aHbW6NyDXl2qOckOogIi/29cf3+eHA/LZIcJM883ydGskcQVI1SEZtzjZ2ZI9vKHZf+vNIqWSaYk/gmU+xMXyWPMMKJRQgWmQ0Ug+NWLKJeurggR/H1d86ksYuSn3wk9GHIMRj9c3p5CQSk7J/D5UmbEB4wvuJZNKap2TC0yhdct6qgj9omAV5leQQ1BuyZKo7bPMaiM2pM9rQnZyScLmMqHjhtOvkpMoJ7Z+oJYhmfQUa4wt+e+g+Z73WTkEZDCJLXXGTP2Bvaol5GGi5yGr7uE6ONAbsJXKVmEM8urAPXJm5iM0bSj8='
 
 fear:
+  roadmap-version: 2
   cycling:
     enabled: true
     # Hunting now ends after the sixth disappearance, not after a fixed duration.
@@ -22,7 +101,7 @@ fear:
     reset-to: 0
   enabled: true
   decay-rate: 1
-  max-level: 100
+  max-level: 200
   cave-multiplier: 1.5
   night-multiplier: 1.3
   triggers:
@@ -72,12 +151,12 @@ npc-effects:
     lightning: true
     effects: true
 
-# HerobrineLegend 0.4.0 - atmospheric horror prototype
+# Atmospheric effects
 horror:
   enabled: true
   fear:
     enabled: true
-    max-level: 100
+    max-level: 200
     decay-per-minute: 0
     blindness-threshold: 70
     brief-blindness: true
@@ -96,10 +175,12 @@ horror:
     breath-effect: true
     distant-sounds: true
 
-# HerobrineLegend 0.3.1
-# Danno espresso in punti vita: 4.0 = 2 cuori completi.
+# Encounter settings
+# Damage uses health points. Four points equal two hearts.
 herobrine:
-  blacklisted-worlds: [world_the_end, world_nether]
+  # The altar world, Nether and End share one encounter schedule. Exclude worlds by name.
+  dimension-policy-version: 1
+  blacklisted-worlds: []
   always-awake:
     enabled: false
     world: world
@@ -132,9 +213,9 @@ herobrine:
     main-task: 10
     effect-task: 5
   combat:
-    # Probabilità che un'apparizione casuale diventi un attacco.
-    # Combattimento sbloccato a 100 paura; termina sotto 70.
-    hostile-at-fear: 100
+    # Combat and Fear thresholds
+    # The default hunting threshold is 200 Fear.
+    hostile-at-fear: 200
     calm-below-fear: 70
     attack-chance-percent: 25.0
     damage: 4.0
@@ -147,18 +228,25 @@ herobrine:
     min-fear-to-appear: 30
     min-distance: 5.0
     max-distance: 8.0
-    # 600 tick = 30 secondi dalla sparizione; suono globale a meta (15s).
+    # 600 ticks after despawn. The midpoint cue plays at 15 seconds.
     check-interval-ticks: 600
     appearance-chance-percent: 100.0
     vanish-when-looked-at: true
     duration-seconds: 15
     contact:
       effect-duration-ticks: 60 # 3 secondi di cecità e nausea
-      knockback-strength: 2.0 # Solo per Fear 30-64; 0.5x applicato alla velocità
+      knockback-strength: 2.0 # Classic stalking only; 0.5x applicato alla velocità
+    advanced:
+      min-fear: 90
+      max-fear: 119
+      walk-seconds: 15
+      follow-seconds: 12
+      shake-seconds: 2
+      roam-radius: 12
     eye-jumpscare:
       enabled: true
-      min-fear: 65
-      max-fear: 99
+      min-fear: 145
+      max-fear: 199
     despawn:
       lightning-chance-percent: 20
 
@@ -172,7 +260,7 @@ herobrine:
       around-herobrine-count: 2
       ground-particle-count: 65
       ground-radius: 5.0
-    # Il modello usato è un player NPC PacketEvents, non uno zombie.
+    # Appearance settings for the PacketEvents NPC.
     normal-player-arms: true
     skin:
       texture-value: 'ewogICJ0aW1lc3RhbXAiIDogMTczODEwMDAwNzExMCwKICAicHJvZmlsZUlkIiA6ICIxNzM1MGE5OWQ3MzQ0NDBjYTY0YzJjMDU3YTNjMWM4ZSIsCiAgInByb2ZpbGVOYW1lIiA6ICJHaWxkZWRoZXJvNTY5MSIsCiAgInNpZ25hdHVyZVJlcXVpcmVkIiA6IHRydWUsCiAgInRleHR1cmVzIiA6IHsKICAgICJTS0lOIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS80MTczN2FhZTNhMmNiNDFkMzI4ZTdhYzliNjFkZjFhYzg0YWQ1M2I3NDBjZjQ4NTBjOGNjNGY0NGY0MGJiOGYiCiAgICB9CiAgfQp9'
@@ -203,11 +291,11 @@ world:
   change-weather: false
   generate-structures: false
 
-# New combat extension (not present in original Herobrine 1.8)
+# Combat settings
 combat:
   enabled: true
   fear:
-    activate-at: 100
+    activate-at: 200
     deactivate-below: 70
   chase:
     duration-seconds: 5
@@ -218,9 +306,9 @@ combat:
     damage: 4.0
     cooldown-ticks: 20
 
-# Suoni inquietanti ispirati ai suoni usati dal motore originale 1.8.
-# Nomi dei suoni identificati nel bytecode originale; non equivalgono a
-# una riproduzione completa dei tempi/probabilita dell'originale.
+# Sound pools
+# Phase-specific lists control the sound selection.
+# Legacy entries are kept for existing installations.
 soundscape:
   enabled: true
   ambient:
@@ -232,7 +320,7 @@ soundscape:
     # Fear 0-29: alternate eerie sounds and entity sounds on successful sound events.
     entity-events: [ghast, phantom, warden, heartbeat]
   appearance:
-    # Fear 30-100: only non-entity eerie sounds on NPC appearances.
+    # Fear 30-200: only non-entity eerie sounds on NPC appearances.
     eerie-events: [cave]
   events:
     spawn: {enabled: true, sound: AMBIENT_CAVE, volume: 0.65, pitch: 0.65}
@@ -246,5 +334,33 @@ soundscape:
     phantom: {enabled: true, sound: ENTITY_PHANTOM_AMBIENT, volume: 0.5, pitch: 0.65}
     warden: {enabled: true, sound: ENTITY_WARDEN_AMBIENT, volume: 0.4, pitch: 0.85}
 
-# In Fear 30-100 ambient audio is played only on Herobrine appearances.
+# In Fear 30-200 ambient audio is played only on Herobrine appearances.
 # Every appearance is counted once for Fear (no extra Fear for its sound).
+
+# A private alternative to a natural stalking encounter.
+doppelganger:
+  enabled: true
+  # Movement replay delay, in seconds (0.05 to 11.95). Mirroring ends at 12s.
+  imitation-delay-seconds: 1
+  # Optional diagnostic mode: omit extra metadata, equipment and arm animations.
+  basic-packets: false
+  # Exact Fear BEFORE the +5 for this appearance.
+  fear-levels: [40, 80, 110, 140, 170, 190]
+  # Place <nickname>.png in plugins/HerobrineLegend/skins/ then reload.
+  # Sign the original and the white-eye preview via MineSkin on cache misses.
+  # Unlisted textures are not private. Set false to use cached signatures only.
+  upload-to-mineskin: true
+  # Optional environment variable MINESKIN_API_KEY. Never commit your token.
+
+# Eye rectangles on the 8x8 front face. Coordinates start at 0, top left.
+skin-corruption:
+  # Maximum 2x2 per eye. Keep the brow above two eye rows intact.
+  # Legacy three-row settings use only the bottom two rows.
+  auto-detect: true
+  # Fallback layout for ambiguous faces
+  eye-width: 2
+  eye-height: 2
+  eye-row: 4
+  eye-column: 1 # Other eye is mirrored across the face
+  # Example: players: {Alex: {eye-height: 1, eye-row: 3}}
+  players: {}

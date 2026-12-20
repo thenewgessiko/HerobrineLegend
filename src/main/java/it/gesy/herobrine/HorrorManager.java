@@ -61,15 +61,19 @@ public final class HorrorManager {
     }
 
     public void onEncounter(Player player, boolean attacking) {
+        onAppearance(player,true,true);
+    }
+
+    void onAppearance(Player player,boolean sounds,boolean particles) {
         if (!state.isActive() || !plugin.getConfig().getBoolean("horror.enabled", true)) return;
         // One appearance = one Fear event, even if an ambient sound is played.
         // In stalking and hunting ambient audio only accompanies an appearance.
         addFear(player, 5);
-        if (plugin.getConfig().getBoolean("horror.effects.spawn-sound", true)) {
+        if (sounds && plugin.getConfig().getBoolean("horror.effects.spawn-sound", true)) {
             soundscape.playAppearanceEerie(player);
         }
 
-        if (plugin.getConfig().getBoolean("horror.effects.spawn-particles", true))
+        if (particles && plugin.getConfig().getBoolean("horror.effects.spawn-particles", true))
             player.spawnParticle(Particle.SMOKE, player.getLocation().add(0, 1, 0), 12, .6, .7, .6, .01);
     }
 
@@ -84,7 +88,7 @@ public final class HorrorManager {
         int audioInterval = Math.max(1, plugin.getConfig().getInt("soundscape.ambient.interval-seconds", 15));
         int hallucinationInterval = Math.max(1, plugin.getConfig().getInt("horror.hallucinations.interval-seconds", 15));
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (!player.getWorld().equals(anchor.getWorld()) || player.isDead()
+            if (plugin.dreaming(player) || !plugin.encounterWorld(player.getWorld(),anchor.getWorld()) || player.isDead()
                     || player.getGameMode() == org.bukkit.GameMode.SPECTATOR) continue;
             // Independent ambience/hallucinations only in the pre-stalking phase.
             // No autonomous sounds or Fear increments during stalking/hunting.
@@ -103,7 +107,7 @@ public final class HorrorManager {
                     && soundscape.playLowFearAmbient(player)) {
                 addFear(player, plugin.getConfig().getInt("fear.triggers.hear-sound", 5));
             }
-            if (hallucinationDue) {
+            if (hallucinationDue && getFear(player) < 30) {
                 double chance = plugin.getConfig().getDouble("horror.hallucinations.chance-percent", 20.0);
                 int level = fear.getOrDefault(player.getUniqueId(), 0);
                 if (random.nextDouble() * 100 < Math.min(100, chance + level * .25)) {
@@ -137,11 +141,11 @@ public final class HorrorManager {
 
     private void addFear(Player player, int amount) {
         if (!plugin.getConfig().getBoolean("horror.fear.enabled", true)) return;
-        int max = Math.max(1, plugin.getConfig().getInt("horror.fear.max-level", 100));
+        int max = FearRoadmap.maximum(plugin.getConfig());
         UUID id = player.getUniqueId();
         if (huntingStarted.containsKey(id)) return;
         int before = fear.getOrDefault(id, 0);
-        // Every event/appearance adds five Fear; hunting stays locked at 100.
+        // Every event/appearance adds five Fear; hunting stays locked at the maximum.
         int current = Math.min(max, before + (amount <= 0 ? 0 : 5));
         fear.put(id, current);
         if (current >= max && plugin.getConfig().getBoolean("fear.cycling.enabled", true)) huntingStarted.put(id, ticks);
@@ -159,7 +163,7 @@ public final class HorrorManager {
     public int getFear(Player player) { return fear.getOrDefault(player.getUniqueId(), 0); }
 
     public void setFear(Player player, int level) {
-        int max = Math.max(1, plugin.getConfig().getInt("fear.max-level", 100));
+        int max = FearRoadmap.maximum(plugin.getConfig());
         int clamped = Math.max(0, Math.min(max, level));
         UUID id = player.getUniqueId();
         fear.put(id, clamped);
@@ -195,7 +199,7 @@ public final class HorrorManager {
     }
 
     private void updateHostility(UUID id, int level) {
-        int start = plugin.getConfig().getInt("combat.fear.activate-at", 100);
+        int start = FearRoadmap.maximum(plugin.getConfig());
         int stop = plugin.getConfig().getInt("combat.fear.deactivate-below", 70);
         if (level >= start) hostile.add(id);
         else if (level < stop) hostile.remove(id);

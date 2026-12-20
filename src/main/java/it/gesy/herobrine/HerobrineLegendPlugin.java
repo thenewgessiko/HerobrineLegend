@@ -20,7 +20,16 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
     private static final List<String> PLAYER_ARGUMENT_COMMANDS = Collections.unmodifiableList(Arrays.asList(
             "jumpscare", "attack", "fear", "setfear"));
     private static final List<String> FEAR_VALUES = Collections.unmodifiableList(Arrays.asList(
-            "0", "5", "25", "30", "50", "65", "75", "99", "100"));
+            "0", "5", "25", "30", "40", "50", "65", "70", "75", "80", "85", "90", "95", "100", "110", "115", "120", "125", "130", "135", "140", "145", "170", "190", "195", "199", "200"));
+    private Nightmares nightmares;
+    boolean dreaming(Player p){return nightmares!=null && nightmares.contains(p);}
+    boolean encounterWorld(org.bukkit.World w,org.bukkit.World anchor){
+        if(w==null || anchor==null)return false;
+        boolean privateWorld=(nightmares!=null && nightmares.isLimbo(w))
+                || w.getName().equalsIgnoreCase(getConfig().getString(DreamClock.L+"world-name","herobrine_limbo"));
+        boolean excluded=getConfig().getStringList(EncounterWorlds.LIST).stream().anyMatch(w.getName()::equalsIgnoreCase);
+        return EncounterWorlds.allowed(w==anchor,w.getEnvironment(),privateWorld,excluded);
+    }
     private RitualManager ritualManager;
     private HorrorManager horrorManager;
     private EncounterState encounterState;
@@ -28,9 +37,51 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
 
     public HorrorManager getHorrorManager() { return horrorManager; }
 
+    private void installMirrorDefaults() {
+        var path = getDataFolder().toPath().resolve("config.yml");
+        try {
+            var current = new org.bukkit.configuration.file.YamlConfiguration();
+            current.load(path.toFile());
+            boolean changed=MirrorReplay.migrate(current);
+            changed |= FearRoadmap.upgrade(current);
+            changed |= Possession.install(current);
+            changed |= Impostor.install(current);
+            changed |= DreamClock.install(current);
+            changed |= EncounterWorlds.install(current);
+            if (!current.contains(PacketAvatar.ENABLED)) {
+                current.set(PacketAvatar.ENABLED,true);
+                changed=true;
+            }
+            if (changed) {
+                current.save(path.toFile());
+                reloadConfig();
+            }
+            if (current.contains("doppelganger") && current.contains("skin-corruption")) return;
+            try (var stream = getResource("config.yml")) {
+                if (stream == null) return;
+                String bundled = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                int start = bundled.indexOf("# A private alternative");
+                int eyes = bundled.indexOf("# Eye rectangles");
+                if (start < 0 || eyes <= start) return;
+                String additions = "";
+                if (!current.contains("doppelganger")) additions += bundled.substring(start,eyes);
+                if (!current.contains("skin-corruption")) {
+                    int oldRow = current.getInt("doppelganger.eye-row",4);
+                    additions += bundled.substring(eyes).replace("eye-row: 4","eye-row: "+oldRow);
+                }
+                java.nio.file.Files.writeString(path, "\n"+additions,
+                        java.nio.file.StandardOpenOption.APPEND);
+                reloadConfig();
+            }
+        } catch (Exception ex) {
+            getLogger().warning("Could not add Doppelganger defaults: "+ex.getMessage());
+        }
+    }
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        installMirrorDefaults();
         if (getServer().getPluginManager().getPlugin("packetevents") == null) {
             getLogger().severe("PacketEvents not found. HerobrineLegend requires PacketEvents 2.14.0 or later.");
             getServer().getPluginManager().disablePlugin(this);
@@ -52,10 +103,12 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         herobrineController.setHorrorManager(horrorManager);
         getServer().getPluginManager().registerEvents(ritualManager, this);
         getServer().getPluginManager().registerEvents(herobrineController, this);
+        nightmares=new Nightmares(this,encounterState,herobrineController);
+        nightmares.start();
         herobrineController.start();
         horrorManager.start();
 
-        getLogger().info("HerobrineLegend 0.4.4 enabled with PacketEvents.");
+        getLogger().info("HerobrineLegend 0.4.5 enabled with PacketEvents.");
         if (encounterState.isActive()) {
             getLogger().info("Herobrine is already summoned: the encounter system has been restored.");
         }
@@ -63,6 +116,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
 
     @Override
     public void onDisable() {
+        if(nightmares!=null) nightmares.close();
         if (horrorManager != null) horrorManager.shutdown();
         if (herobrineController != null) herobrineController.shutdown();
         if (encounterState != null) encounterState.save();
@@ -81,7 +135,9 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
             return true;
         }
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            nightmares.stopAll();
             reloadConfig();
+            nightmares.refreshSky();
             herobrineController.refreshConfiguration();
             horrorManager.refreshConfiguration();
             sender.sendMessage(ChatColor.GREEN + "Configuration reloaded.");
@@ -119,7 +175,7 @@ public final class HerobrineLegendPlugin extends JavaPlugin implements TabComple
         if (args.length == 2 && args[0].equalsIgnoreCase("fear")) {
             org.bukkit.entity.Player player = getServer().getPlayerExact(args[1]);
             if (player == null) { sender.sendMessage(ChatColor.RED + "Player is not online."); return true; }
-            sender.sendMessage(ChatColor.GOLD + player.getName() + ": Fear " + horrorManager.getFear(player) + "/100");
+            sender.sendMessage(ChatColor.GOLD + player.getName() + ": Fear " + horrorManager.getFear(player) + "/" + FearRoadmap.maximum(getConfig()));
             return true;
         }
         if (args.length == 3 && args[0].equalsIgnoreCase("setfear")) {
