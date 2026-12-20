@@ -29,10 +29,9 @@ nightmares:
       duration-seconds: 15
     world-name: herobrine_limbo
     # Full disk copy of generated terrain, separate from the playable countdown.
-    # Prepare a private world while the ritual is active, even before anyone sleeps.
-    # Refresh after this many minutes from completion. Needs room for two snapshots.
+    # Saved terrain is captured at startup and after an operator or console save-all.
+    # Preload a private playable copy from that snapshot before anyone sleeps.
     preload: true
-    refresh-minutes: 15
     copy-timeout-seconds: 600
     stabilization-seconds: 2
     preparation-timeout-seconds: 30

@@ -17,15 +17,35 @@ import java.util.logging.Logger;
  * for a validated private destination. Never change vanilla registry IDs. */
 final class LimboSky extends PacketListenerAbstract {
     static final String KEY="herobrinelegend:limbo_sky";
-    private final Map<User,Integer> ids=new ConcurrentHashMap<>();
+    private final Map<Object,Integer> ids=new ConcurrentHashMap<>();
     private final Map<UUID,String> destinations=new ConcurrentHashMap<>();
     private final Logger log;
     volatile boolean enabled;
-    LimboSky(Logger log){super(PacketListenerPriority.HIGH);this.log=log;}
+    LimboSky(Logger log){super(PacketListenerPriority.HIGHEST);this.log=log;}
     void enter(UUID player,String key){destinations.put(player,key);}
     void leave(UUID player){destinations.remove(player);}
     @Override public void onUserDisconnect(UserDisconnectEvent event){
-        ids.remove(event.getUser());
+        forget(event.getUser().getChannel());
+    }
+    void forget(Object channel){ids.remove(channel);}
+    void remember(Object channel,int index){
+        if(index<0)forget(channel);
+        else ids.put(channel,index);
+    }
+    private static boolean compatible(DimensionType type){
+        return type!=null && type.getHeight()==384 && type.getMinY()==-64
+                && type.getSkybox()==DimensionType.Skybox.NONE;
+    }
+    int resolve(Object channel,com.github.retrooper.packetevents.protocol.player.ClientVersion version,
+                com.github.retrooper.packetevents.util.mappings.IRegistry<?> registry){
+        // Configuration and play can use different User wrappers for the same connection.
+        Integer sent=ids.get(channel);
+        if(sent!=null)return sent;
+        if(registry==null || !(registry.getByName(version,KEY) instanceof DimensionType dim)
+                || !compatible(dim))return -1;
+        int id=registry.getId(dim,version);
+        if(id<0 || registry.getById(version,id)!=dim)return -1;
+        return id;
     }
     static int append(WrapperConfigServerRegistryData packet){
         if(!"minecraft:dimension_type".equals(String.valueOf(packet.getRegistryKey())))return -1;
@@ -34,7 +54,11 @@ final class LimboSky extends PacketListenerAbstract {
         boolean overworld=false,nether=false;
         for(var entry:entries){
             String key=entry.getId().toString();
-            if(KEY.equals(key))return -1;
+            if(KEY.equals(key)){
+                // Another pass over an already patched registry must retain its ID.
+                if(!(entry.getData() instanceof NBTCompound existing))return -1;
+                return compatible(DimensionType.CODEC.decode(existing,packet))?entries.indexOf(entry):-1;
+            }
             if(key.equals("minecraft:overworld"))overworld=true;
             if(key.equals("minecraft:the_nether"))nether=true;
         }
@@ -64,7 +88,7 @@ final class LimboSky extends PacketListenerAbstract {
         visual.setTag("minecraft:visual/ambient_light_color",new NBTString("#302821"));
         data.setTag("attributes",visual);
         var parsed=DimensionType.CODEC.decode(data,packet);
-        if(parsed.getHeight()!=384 || parsed.getMinY()!=-64 || parsed.getSkybox()!=DimensionType.Skybox.NONE)return -1;
+        if(!compatible(parsed))return -1;
         var updated=new ArrayList<>(entries);
         updated.add(new RegistryElement(new ResourceLocation(KEY),data));
         packet.setElements(updated);
@@ -86,25 +110,27 @@ final class LimboSky extends PacketListenerAbstract {
                 if(!enabled)return;
                 var packet=new WrapperConfigServerRegistryData(event);
                 if(!"minecraft:dimension_type".equals(String.valueOf(packet.getRegistryKey())))return;
-                ids.remove(user);
+                forget(user.getChannel());
                 int index=append(packet);
                 if(index>=0){
                     event.markForReEncode(true);
-                    ids.put(user,index);
-                }
+                    remember(user.getChannel(),index);
+                    log.info("Limbo sky registered for "+user.getUUID()+" at index "+index);
+                }else log.warning("Limbo sky registration rejected: incompatible dimension registry for "+user.getUUID());
                 return;
             }
             UUID player=user.getUUID();
             if(player==null)return;
             String key=destinations.get(player);
             if(key==null)return;
-            int index=ids.getOrDefault(user,-1);
+            int index=resolve(user.getChannel(),user.getClientVersion(),
+                user.getRegistry(new ResourceLocation("minecraft:dimension_type"),user.getClientVersion()));
             var packet=new WrapperPlayServerRespawn(event);
             if(matches(key,packet.getWorldName().orElse(null),index)){
                 packet.setDimensionTypeRef(new DimensionTypeRef.IdRef(index));
                 event.markForReEncode(true);
                 log.info("Limbo Nether sky selected for "+key);
-            }else log.warning("Limbo sky unavailable: expected "+key+", actual "+packet.getWorldName()+", index "+index);
+            }else log.warning("Limbo sky unavailable: expected "+key+", actual "+packet.getWorldName().orElse("<unknown>")+", index "+index+(index<0?" (missing login registry, reconnect with Limbo enabled)":""));
         }catch(RuntimeException | LinkageError ex){
             log.warning("Limbo sky fallback: "+ex);
         }

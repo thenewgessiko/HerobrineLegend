@@ -49,18 +49,18 @@ public final class DreamChecks {
         System.out.println("PASS: Bedside ground smoke 2s, immediate radial roar in all octants, 1s decay, no duplicates");
         var cache=new LimboStandby<String>();
         var removed=new java.util.ArrayList<String>();
-        check(cache.due(0,15));
+        check(cache.due(0));
         cache.begin("A",0);
-        check(!cache.due(seconds(1200),15) && cache.expired(seconds(600),600));
+        check(!cache.due(seconds(1200)) && cache.expired(seconds(600),600));
         cache.publish(seconds(5),removed::add);
-        check(!cache.due(seconds(904),15) && cache.due(seconds(905),15));
+        check(!cache.due(seconds(904)) && !cache.due(seconds(905)) && !cache.due(seconds(86400)));
         cache.begin("B",seconds(905));
         check("A".equals(cache.take()));
         cache.publish(seconds(910),removed::add);
         check(removed.isEmpty());
         cache.begin("C",seconds(1810));
         cache.failed(seconds(1811));
-        check(!cache.due(seconds(1870),15) && cache.due(seconds(1871),15));
+        check(!cache.due(seconds(1870)) && cache.due(seconds(1871)));
         check("B".equals(cache.take()) && cache.take()==null);
         cache.begin("D",seconds(1872));
         check("D".equals(cache.take()) && cache.take()==null);
@@ -75,12 +75,18 @@ public final class DreamChecks {
         var preloadConfig=new YamlConfiguration();
         preloadConfig.set(DreamClock.L+"duration-seconds",120);
         check(DreamClock.install(preloadConfig) && preloadConfig.getBoolean(DreamClock.L+"preload")
-                && preloadConfig.getInt(DreamClock.L+"refresh-minutes")==15);
+                && !preloadConfig.contains(DreamClock.L+"refresh-minutes"));
         preloadConfig.set(DreamClock.L+"refresh-minutes",27);
         preloadConfig.set(DreamClock.L+"preload",false);
-        check(!DreamClock.install(preloadConfig) && !preloadConfig.getBoolean(DreamClock.L+"preload")
-                && preloadConfig.getInt(DreamClock.L+"refresh-minutes")==27);
-        System.out.println("PASS: Limbo preloading, refresh interval, exclusive claims, cancellation, retry, last good copy, migration");
+        check(DreamClock.install(preloadConfig) && !preloadConfig.getBoolean(DreamClock.L+"preload")
+                && !preloadConfig.contains(DreamClock.L+"refresh-minutes"));
+        check(!DreamClock.install(preloadConfig));
+        for(String command:java.util.List.of("save-all","/save-all","minecraft:save-all flush","/minecraft:save-all","save-all flush"))
+            check(LimboTerrain.command(command));
+        for(String command:java.util.List.of("save-on","save-all foo","say save-all","save-allx","/save-off"))
+            check(!LimboTerrain.command(command));
+        terrainChecks();
+        System.out.println("PASS: startup, no periodic refresh, save-all commands, frozen terrain, failed refresh, private isolation, migration");
         // The build API still exposes this method, but the 26.3 runtime does not.
         try(var in=Limbo.class.getResourceAsStream("Limbo$Area.class")){
             var bytecode=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1);
@@ -252,10 +258,25 @@ public final class DreamChecks {
             check(guard.blocked(sleeper,action)==(action==leaveBed));
         guard.paralysis.remove(sleeper);
         check(!guard.blocked(sleeper,leaveBed));
-        int roars=0;
-        for(int frame=0;frame<400;frame++)if(SleepVote.paralysisRoar(frame-1,frame)){check(frame==370);roars++;}
-        check(roars==1 && SleepVote.paralysisRoar(369,372) && !SleepVote.paralysisRoar(372,373));
-        System.out.println("PASS: paralysis leave-bed guard scoped to sleeper, cleanup, Warden cue at 18.5s, missed frame");
+        var scene=new ParalysisSequence();
+        for(int frame=0;frame<=400;frame++){
+            var expected=frame<370?ParalysisSequence.Cue.WATCH:
+                frame==370?ParalysisSequence.Cue.ROAR:frame<390?ParalysisSequence.Cue.SMOKE:
+                frame==390?ParalysisSequence.Cue.VANISH:frame<400?ParalysisSequence.Cue.WAIT:ParalysisSequence.Cue.WAKE;
+            check(scene.advance(frame,frame*50_000_000L)==expected);
+            float pitch=ParalysisSequence.pitch(frame,23f);
+            if(frame<=310 || frame>=370)check(pitch==23f);
+            else if(frame>=350)check(pitch==72f);
+            else check(pitch>ParalysisSequence.pitch(frame-1,23f));
+        }
+        var delayed=new ParalysisSequence();
+        check(delayed.advance(369,0)==ParalysisSequence.Cue.WATCH);
+        check(delayed.advance(375,1)==ParalysisSequence.Cue.ROAR);
+        check(delayed.advance(375,2)==ParalysisSequence.Cue.SMOKE);
+        check(delayed.advance(400,1_300_000_000L)==ParalysisSequence.Cue.VANISH);
+        check(delayed.advance(400,1_799_999_999L)==ParalysisSequence.Cue.WAIT);
+        check(delayed.advance(400,1_800_000_000L)==ParalysisSequence.Cue.WAKE);
+        System.out.println("PASS: paralysis bed guard, bow, snap, roar, smoke, vanish and delayed wake including late ticks");
         var clone=new PacketAvatar(HerobrineController.freshProfile("normal","signature"),15);
         clone.sleeping(new Object(),"player",new org.bukkit.Location(null,-.5,65,41.5));
         var meta=((WrapperPlayServerEntityMetadata)api.sent.getLast()).getEntityMetadata();
@@ -264,5 +285,39 @@ public final class DreamChecks {
         clone.despawnAll();
         check(clone.getChannels().isEmpty());
         System.out.println("PASS: nightmare boundaries, migration, independent clocks, stale confirmations, 150/180s, global cooldown, two-player wake protection, controls and sleeper metadata");
+    }
+    static void terrainChecks() throws Exception {
+        var root=java.nio.file.Files.createTempDirectory("limbo-save");
+        try {
+            var world=root.resolve("world");
+            var live=java.nio.file.Files.createDirectories(world.resolve("region")).resolve("r.0.0.mca");
+            var snapshot=new LimboTerrain(root.resolve("cache"));
+            var data=new byte[8192];
+            data[0]=1;
+            java.nio.file.Files.write(live,data);
+            snapshot.capture(world,()->false);
+            data[0]=2;
+            java.nio.file.Files.write(live,data);
+            for(int n=0;n<4;n++){
+                if(n==1){
+                    snapshot=new LimboTerrain(root.resolve("cache"));
+                    try{snapshot.capture(world,()->true);throw new AssertionError();}
+                    catch(java.io.IOException expected){}
+                    check(snapshot.available());
+                }
+                if(n==2)snapshot.capture(world,()->false);
+                var dir=java.nio.file.Files.createDirectory(root.resolve("private"+n));
+                java.nio.file.Files.writeString(dir.resolve(RegionCopy.OWNER),"private");
+                snapshot.cloneInto(dir,"private",()->false);
+                var copy=dir.resolve(live.getFileName());
+                check(java.nio.file.Files.readAllBytes(copy)[0]==(n<2?1:2));
+                java.nio.file.Files.write(copy,new byte[8192]);
+                check(java.nio.file.Files.readAllBytes(live)[0]==2);
+            }
+        }finally{
+            try(var paths=java.nio.file.Files.walk(root)){
+                for(var path:paths.sorted(java.util.Comparator.reverseOrder()).toList())java.nio.file.Files.delete(path);
+            }
+        }
     }
 }

@@ -1058,7 +1058,9 @@ public final class HerobrineController implements Listener {
         npcProfileName = null;
     }
 
-    private void faceTarget() {
+    private void faceTarget() {faceTarget(-1);}
+    void paralysisLook(int frame){faceTarget(frame);}
+    private void faceTarget(int paralysisFrame) {
         if (npc == null || target == null) return;
         Location eyes = npcLocation.clone().add(0, 1.62, 0);
         Location targetEyes = target.getEyeLocation();
@@ -1067,6 +1069,7 @@ public final class HerobrineController implements Listener {
         float pitch = (float) Math.toDegrees(Math.atan2(eyes.getY() - targetEyes.getY(), horizontal));
         float limit = mode==Mode.MIRROR ? 20f : 85f;
         pitch = Math.max(-limit, Math.min(limit, pitch));
+        if(paralysisFrame>=0)pitch=ParalysisSequence.pitch(paralysisFrame,pitch);
         if (mode==Mode.MIRROR && mirror!=null) {
             if (modeTicks==MirrorReplay.CORRUPT) mirror.startPitch=pitch;
             pitch=MirrorReplay.pitchAt(modeTicks,mirror.startPitch,pitch);

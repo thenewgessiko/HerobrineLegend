@@ -32,7 +32,7 @@ final class DreamClock {
         }
         settings.put(L+"world-name","herobrine_limbo");
         settings.put(L+"preload",true);
-        settings.put(L+"refresh-minutes",15);
+
         settings.put(L+"copy-timeout-seconds",600);
         settings.put(L+"stabilization-seconds",2);
         settings.put(L+"preparation-timeout-seconds",30);
@@ -47,6 +47,7 @@ final class DreamClock {
         settings.put(L+"sleeping-clone",true);
         boolean changed=c.contains(L+"copy-radius");
         if(changed)c.set(L+"copy-radius",null);
+        if(c.contains(L+"refresh-minutes")){c.set(L+"refresh-minutes",null);changed=true;}
         if(c.getInt(L+"timing-version",1)<2){
             // Upgrade the old stock pair once. Leave customized pairs untouched.
             if(c.getInt(L+"duration-seconds",60)==60 && c.getInt(L+"hunting.start-after-seconds",30)==30){

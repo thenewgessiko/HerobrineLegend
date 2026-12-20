@@ -63,10 +63,45 @@ final class Nightmares implements Listener {
         PacketEvents.getAPI().getEventManager().unregisterListener(sky);
         limbo.close();
     }
+    // Pair a direct manual command with the actual Overworld save during dispatch.
+    // Wait until the next tick so save-all flush has returned before reading files.
+    private boolean armed,confirmed;
+    private void armSave(){
+        if(armed || !limbo.enabled())return;
+        armed=true;
+        Bukkit.getScheduler().runTask(plugin,()->{
+            armed=false;
+            if(confirmed)limbo.requestSave();
+            confirmed=false;
+        });
+    }
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void flushPlayer(PlayerCommandPreprocessEvent e){
+        if(limbo.enabled() && e.getPlayer().isOp() && LimboTerrain.command(e.getMessage()) && e.getMessage().strip().endsWith("save-all"))
+            e.setMessage(e.getMessage().strip()+" flush");
+    }
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void flushConsole(org.bukkit.event.server.ServerCommandEvent e){
+        if(limbo.enabled() && e.getSender() instanceof org.bukkit.command.ConsoleCommandSender
+                && LimboTerrain.command(e.getCommand()) && e.getCommand().strip().endsWith("save-all"))
+            e.setCommand(e.getCommand().strip()+" flush");
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void savePlayer(PlayerCommandPreprocessEvent e){
+        if(e.getPlayer().isOp() && LimboTerrain.command(e.getMessage()))armSave();
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void saveConsole(org.bukkit.event.server.ServerCommandEvent e){
+        if(e.getSender() instanceof org.bukkit.command.ConsoleCommandSender && LimboTerrain.command(e.getCommand()))armSave();
+    }
+    @EventHandler(priority=EventPriority.MONITOR)
+    public void saved(org.bukkit.event.world.WorldSaveEvent e){
+        if(armed && limbo.isOrigin(e.getWorld()))confirmed=true;
+    }
     private void update(){
         if(++tick==1)limbo.resumeCleanup();
         limbo.tick();
-        if(tick==1 || tick%20==0)limbo.maintain(state.isActive()?state.getAnchor():null,
+        limbo.maintain(
                 sessions.values().stream().anyMatch(s->s.kind==LIMBO));
         if(!state.isActive())nights.clear();
         // Vanilla cannot see a sleeper once the player has moved into a private copy.
@@ -252,7 +287,7 @@ final class Nightmares implements Listener {
         PacketAvatar body;
         MirrorReplay.Gear gear;
         Limbo.Area area;
-        boolean refreshingBed;
+
         Location landing;
         int corrections;
         long retryAt;
@@ -270,6 +305,7 @@ final class Nightmares implements Listener {
                 retryAt=tick+3;
             }
         }
+        final ParalysisSequence paralysis=new ParalysisSequence();
         final BedsideSmoke bedsideSmoke=new BedsideSmoke();
         int previous=-1,nextSearch;
         LimboSequence sequence;
@@ -305,6 +341,10 @@ final class Nightmares implements Listener {
             if((previous<0 || kind==PARALYSIS) && area==null && !p.isSleeping()){finish(false);return;}
             if(kind==LIMBO){limboStep(now);return;}
             long elapsed=now-created;
+            if(kind==PARALYSIS){
+                paralysisStep(now,(int)(Math.min(duration,elapsed)*400/duration));
+                return;
+            }
             if(elapsed>=duration){finish(true);return;}
             int f=(int)(elapsed*kind.seconds*20/duration);
             if(previous==f){
@@ -342,24 +382,48 @@ final class Nightmares implements Listener {
                     }
                 }
                 if(previous<280 && f>=280)dark(PotionEffectType.BLINDNESS,20);
-            }else{
-                beat(f,f<140?36:f<280?24:14);
+            }
+            previous=f;
+        }
+        void paralysisStep(long now,int f){
+            var cue=paralysis.advance(f,now);
+            switch(cue){
+                case WAKE -> {finish(true);return;}
+                case WAIT -> {return;}
+                case VANISH -> {
+                    var ending=actor;
+                    actor=null;
+                    if(ending!=null)ending.vanishBedside();
+                    return;
+                }
+                default -> {}
+            }
+            if(previous<0){
+                p.setPlayerTime(18000,false);
+                sound("ambient.cave",.68f);
+            }
+            if(previous!=f){
+                if(f<370)beat(f,f<140?36:f<280?24:14);
                 if(actor!=null && !actor.bedsideSupported(bed)){
                     actor.hideDream(false);
                     actor=null;
                 }
-                if(actor==null && f>=nextSearch){
+                if(actor==null && f>=nextSearch && cue!=ParalysisSequence.Cue.SMOKE){
                     nextSearch=f+5;
                     actor=live.bedsideActor(p,bed,true);
                 }
-                if(actor!=null)actor.dreamLook();
-                if(SleepVote.paralysisRoar(previous,f))sound("entity.warden.roar",.65f);
+                if(actor!=null)actor.paralysisLook(f);
+                previous=f;
             }
-            previous=f;
+            if(cue==ParalysisSequence.Cue.ROAR){
+                sound("entity.warden.roar",.65f);
+                bedsideSmoke.start(now,true);
+            }
+            if(actor!=null)actor.bedsideSmoke(bedsideSmoke,now);
         }
         void limboStep(long now)throws Exception{
-            if(area==null)area=refreshingBed?limbo.fresh(bed):limbo.allocate(bed);
-            if(!area.ready && !area.failed){
+            if(area==null)area=limbo.allocate(bed);
+            if(area==null || (!area.ready && !area.failed)){
                 if(now-created>=seconds(Math.clamp(plugin.getConfig().getInt(DreamClock.L+"copy-timeout-seconds",600),30,3600))){
                     plugin.getLogger().warning("Limbo full snapshot timed out");finish(false);
                 }
@@ -380,11 +444,8 @@ final class Nightmares implements Listener {
             if(!transferred){
                 landing=area.matchesBed()?BedLanding.resolve(area.bed()):null;
                 if(landing==null){
-                    if(!area.preloaded)throw new IllegalStateException("No matching safe bed in fresh snapshot");
-                    plugin.getLogger().info("Limbo bed changed or obstructed. Requesting fresh terrain for "+p.getName());
-                    area.release();
-                    area=null;
-                    refreshingBed=true;
+                    plugin.getLogger().warning("No safe matching bed in saved Limbo terrain. Use save-all after changing beds.");
+                    finish(false);
                     return;
                 }
                 rise();

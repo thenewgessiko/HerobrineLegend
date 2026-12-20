@@ -8,10 +8,10 @@ final class LimboStandby<T> {
     private T available,building;
     private long last;
     private boolean backoff;
-    boolean due(long now,int minutes){
+    boolean due(long now){
         if(building!=null)return false;
         if(backoff)return now-last>=TimeUnit.MINUTES.toNanos(1);
-        return available==null || now-last>=TimeUnit.MINUTES.toNanos(Math.max(1,minutes));
+        return available==null;
     }
     void begin(T copy,long now){building=copy;last=now;backoff=false;}
     boolean hasReady(){return available!=null;}

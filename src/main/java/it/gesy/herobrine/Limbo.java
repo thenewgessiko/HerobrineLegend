@@ -79,17 +79,50 @@ final class Limbo {
     }
     private final LimboStandby<Area> standby=new LimboStandby<>();
     private World origin;
-    void maintain(Location anchor,boolean waiting){
+    private LimboTerrain terrain;
+    private CompletableFuture<Void> capture;
+    private boolean ready,requested;
+    private volatile boolean closed;
+    boolean enabled(){
+        var c=plugin.getConfig();
+        return c.getBoolean("nightmares.enabled",true) && c.getBoolean(DreamClock.L+"enabled",true);
+    }
+    boolean isOrigin(World world){return origin==world && origin!=null;}
+    void requestSave(){if(enabled())requested=true;}
+    void maintain(boolean waiting){
         var config=plugin.getConfig();
-        World wanted=anchor==null?null:anchor.getWorld();
-        if(wanted==null || wanted.getEnvironment()!=World.Environment.NORMAL || owns(wanted)
-                || !config.getBoolean("nightmares.enabled",true) || !config.getBoolean(DreamClock.L+"enabled",true)
-                || !config.getBoolean(DreamClock.L+"preload",true))wanted=null;
-        if(origin!=wanted){
-            standby.reset(Area::release);
-            origin=wanted;
+        if(!enabled())return;
+        if(origin==null){
+            origin=Bukkit.getWorlds().stream().filter(w->w.getEnvironment()==World.Environment.NORMAL && !owns(w)).findFirst().orElse(null);
+            if(origin==null)return;
+            terrain=new LimboTerrain(folder.resolve("terrain").resolve(origin.getUID().toString()));
+            requested=true;
         }
-        if(origin==null)return;
+        if(capture!=null && capture.isDone()){
+            try{
+                capture.join();
+                ready=true;
+                standby.reset(Area::release);
+                plugin.getLogger().info("Limbo terrain updated from "+origin.getName());
+            }catch(CompletionException ex){
+                ready=terrain.available();
+                plugin.getLogger().warning("Limbo terrain update failed: "+ex.getCause()+
+                    (ready?" Keeping previous snapshot.":" Run save-all to retry."));
+            }
+            capture=null;
+        }
+        if(requested && capture==null){
+            requested=false;
+            Path source=origin.getWorldFolder().toPath();
+            long timeout=TimeUnit.SECONDS.toNanos(Math.clamp(config.getInt(DreamClock.L+"copy-timeout-seconds",600),30,3600));
+            plugin.getLogger().info("Capturing saved terrain for Limbo from "+origin.getName());
+            capture=CompletableFuture.runAsync(()->{
+                long start=System.nanoTime();
+                try{terrain.capture(source,()->closed || System.nanoTime()-start>=timeout);}
+                catch(IOException ex){throw new CompletionException(ex);}
+            },worker);
+        }
+        if(!ready || capture!=null)return;
         long now=System.nanoTime();
         Area pending=standby.building();
         if(pending!=null){
@@ -101,28 +134,31 @@ final class Limbo {
                 pending.release();
                 standby.failed(now);
                 plugin.getLogger().warning("Limbo refresh failed or timed out. "+
-                        (standby.hasReady()?"Keeping previous ready copy.":"No previous ready copy.")+" Retry in 60s while active.");
+                        (standby.hasReady()?"Keeping previous ready copy.":"No previous ready copy.")+" Retrying private copy only.");
             }
         }
-        // Do not start background saves during private sessions or while their files are being removed.
-        if(waiting || !standby.due(now,config.getInt(DreamClock.L+"refresh-minutes",15))
+        // Replenish the private world only from frozen terrain.
+        if(waiting || !config.getBoolean(DreamClock.L+"preload",true) || !standby.due(now)
                 || areas.values().stream().anyMatch(a->a.claimed || a.cleaning))return;
-        try{standby.begin(create(anchor),now);}
+        try{standby.begin(create(origin.getSpawnLocation()),now);}
         catch(Exception|LinkageError err){
             standby.failed(now);
             plugin.getLogger().warning("Limbo preload unavailable: "+err);
         }
     }
     Area allocate(Location head)throws IOException{
-        Area a=origin==head.getWorld()?standby.take():null;
+        if(!isOrigin(head.getWorld()))throw new IOException("Limbo snapshot belongs to another world");
+        if(capture!=null)return null;
+        if(!ready)throw new IOException("No Limbo snapshot. Run save-all.");
+        Area a=standby.take();
         if(a==null || a.failed || a.cleaning)return fresh(head);
         a.claimed=true;
-        a.preloaded=true;
+
         a.source=head.clone();
         plugin.getLogger().info("Limbo reserved "+a.name+(a.ready?" (ready)":" (copy in progress)"));
         return a;
     }
-    Area fresh(Location head)throws IOException{
+    private Area fresh(Location head)throws IOException{
         var a=create(head);
         a.claimed=true;
         return a;
@@ -159,6 +195,7 @@ final class Limbo {
         }
     }
     void close(){
+        closed=true;
         for(Area a:areas.values())a.release();
         worker.shutdown();
         tick();
@@ -167,7 +204,7 @@ final class Limbo {
         final int slot;
         final String name;
         Location source;
-        boolean claimed,preloaded;
+        boolean claimed;
         World world;
         String token;
         Path dest;
@@ -209,15 +246,15 @@ final class Limbo {
                 if(!base.getFileName().toString().equals(name))throw new IOException("Unexpected region path");
                 dest=base.resolve("region");
             }
-            Path src=RegionCopy.source(original.getWorldFolder().toPath());
+
             checkDetached(dest);
-            if(Files.isSameFile(src,dest))throw new IOException("Source matches destination");
+
             RegionCopy.clear(dest,token);
             marked=true;
-            original.save();
+
             plugin.getLogger().info("Preparing full Limbo snapshot "+name);
             job=CompletableFuture.supplyAsync(()->{
-                try{return RegionCopy.copy(src,dest,token,()->cleaning);}
+                try{return terrain.cloneInto(dest,token,()->cleaning || closed);}
                 catch(IOException e){throw new CompletionException(e);}
             },worker);
         }

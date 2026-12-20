@@ -47,11 +47,34 @@ public class AvatarChecks extends PacketEventsAPI<Object> {
             registry.setServerVersion(version);
             check(LimboSky.append(registry)==3);
             check(registry.getElements().subList(0,3).equals(originals));
-            check(LimboSky.append(registry)==-1 && registry.getElements().size()==4);
+            check(LimboSky.append(registry)==3 && registry.getElements().size()==4);
             var def=(NBTCompound)registry.getElements().get(3).getData();
             check(def.getStringTagValueOrThrow("skybox").equals("none"));
             check(def.getNumberTagValueOrThrow("min_y").intValue()==-64 && def.getNumberTagValueOrThrow("height").intValue()==384);
             check(def.getCompoundTagOrThrow("attributes").getNumberTagValueOrThrow("minecraft:visual/fog_end_distance").intValue()==96);
+            var sky=new LimboSky(java.util.logging.Logger.getAnonymousLogger());
+            var channel=new Object();
+            var other=new Object();
+            var client=version.toClientVersion();
+            sky.remember(channel,3);
+            check(sky.resolve(channel,client,null)==3 && sky.resolve(other,client,null)==-1);
+            sky.forget(channel);
+            check(sky.resolve(channel,client,null)==-1);
+            var skyType=com.github.retrooper.packetevents.protocol.world.dimension.DimensionType.CODEC.decode(def,registry);
+            var key=new ResourceLocation("minecraft:dimension_type");
+            var mock=(com.github.retrooper.packetevents.util.mappings.IRegistry<?>)Proxy.newProxyInstance(
+                api.getClass().getClassLoader(),new Class[]{com.github.retrooper.packetevents.util.mappings.IRegistry.class},
+                (o,m,params)->switch(m.getName()){
+                    case "getRegistryKey" -> key;
+                    case "getByName" -> LimboSky.KEY.equals(params[1])?skyType:null;
+                    case "getId" -> 7;
+                    case "getById" -> params[1].equals(7)?skyType:null;
+                    default -> null;
+                });
+            check(sky.resolve(channel,client,mock)==7 && sky.resolve(other,client,null)==-1);
+            def.setTag("height",new com.github.retrooper.packetevents.protocol.nbt.NBTInt(256));
+            check(LimboSky.append(registry)==-1);
+            System.out.println("PASS: Limbo registry replay, channel handover, registry recovery, disconnect, invalid height "+version);
             check(LimboSky.matches("limbo","limbo",3) && !LimboSky.matches("limbo","overworld",3)
                     && !LimboSky.matches(null,"limbo",3) && !LimboSky.matches("limbo","limbo",-1));
         }
