@@ -105,6 +105,9 @@ final class Nightmares implements Listener {
         }
         return SleepVote.unanimous(total,sleepers);
     }
+    private boolean holdingBed(World w){
+        return sessions.values().stream().anyMatch(s->s.kind==PARALYSIS && !s.cancel && !s.finished && s.bed.getWorld()==w);
+    }
     private boolean awaitingLimbo(World w){
         return sessions.values().stream().anyMatch(s->s.kind==LIMBO && !s.transferred && !s.cancel && s.bed.getWorld()==w);
     }
@@ -114,10 +117,10 @@ final class Nightmares implements Listener {
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void skip(org.bukkit.event.world.TimeSkipEvent event){
         World w=event.getWorld();
-        if(dreamingIn(w) && NightSkip.sleep(event) && (awaitingLimbo(w) || !allSleeping(w)))event.setCancelled(true);
+        if(dreamingIn(w) && NightSkip.sleep(event) && (holdingBed(w) || awaitingLimbo(w) || !allSleeping(w)))event.setCancelled(true);
     }
     private void morning(World w){
-        if(w.getEnvironment()!=World.Environment.NORMAL || awaitingLimbo(w) || !allSleeping(w))return;
+        if(w.getEnvironment()!=World.Environment.NORMAL || holdingBed(w) || awaitingLimbo(w) || !allSleeping(w))return;
         long remaining=SleepVote.untilDawn(w.getFullTime());
         if(remaining>0){
             w.setFullTime(w.getFullTime()+remaining);
@@ -160,10 +163,15 @@ final class Nightmares implements Listener {
         }
         var session=new Session(p,head(event.getBed()),kind);
         sessions.put(p.getUniqueId(),session);
+        if(kind==PARALYSIS)packets.paralysis.add(p.getUniqueId());
         nights.put(p.getUniqueId(),day);
     }
     @EventHandler public void leave(PlayerBedLeaveEvent e){
         Session s=sessions.get(e.getPlayer().getUniqueId());
+        if(s!=null && !s.waking && s.kind==PARALYSIS && !s.finished){
+            s.cancel=true;
+            return;
+        }
         if(s!=null && !s.waking && (s.kind==LIMBO || System.nanoTime()-s.created<seconds(4))
                 && e.getPlayer().getWorld()==s.bed.getWorld() && s.bed.getWorld().getTime()>12541)s.cancel=true;
     }
@@ -294,7 +302,7 @@ final class Nightmares implements Listener {
         }
         void step(long now)throws Exception{
             if(cancel){finish(false);return;}
-            if(previous<0 && area==null && !p.isSleeping()){finish(false);return;}
+            if((previous<0 || kind==PARALYSIS) && area==null && !p.isSleeping()){finish(false);return;}
             if(kind==LIMBO){limboStep(now);return;}
             long elapsed=now-created;
             if(elapsed>=duration){finish(true);return;}
@@ -305,7 +313,6 @@ final class Nightmares implements Listener {
             }
             if(previous<0){
                 p.setPlayerTime(18000,false);
-                if(kind==PARALYSIS)rise();
                 sound("ambient.cave",.68f);
             }
             if(kind==REST){
@@ -321,7 +328,7 @@ final class Nightmares implements Listener {
                     }
                     if(actor==null && f>=nextSearch){
                         nextSearch=f+5;
-                        actor=live.bedsideActor(p,bed);
+                        actor=live.bedsideActor(p,bed,false);
                         if(actor!=null)bedsideSmoke.start(now,false);
                     }
                     if(actor!=null){
@@ -337,10 +344,16 @@ final class Nightmares implements Listener {
                 if(previous<280 && f>=280)dark(PotionEffectType.BLINDNESS,20);
             }else{
                 beat(f,f<140?36:f<280?24:14);
-                if(actor==null)actor=live.dreamActor(p,5,null);
-                if(f<320)actor.dreamMove(.013);
-                else actor.dreamPitch(Math.min(50,f-320));
-                if(previous<370 && f>=370){sound("entity.enderman.stare",.6f);dark(PotionEffectType.DARKNESS,30);}
+                if(actor!=null && !actor.bedsideSupported(bed)){
+                    actor.hideDream(false);
+                    actor=null;
+                }
+                if(actor==null && f>=nextSearch){
+                    nextSearch=f+5;
+                    actor=live.bedsideActor(p,bed,true);
+                }
+                if(actor!=null)actor.dreamLook();
+                if(SleepVote.paralysisRoar(previous,f))sound("entity.warden.roar",.65f);
             }
             previous=f;
         }
@@ -469,11 +482,17 @@ final class Nightmares implements Listener {
         }
         void finish(boolean normal){
             if(finished)return;
+            finished=true;
+            packets.paralysis.remove(id);
+            if(normal && kind==PARALYSIS && actor!=null){
+                try{actor.vanishBedside();}
+                catch(RuntimeException | LinkageError ex){plugin.getLogger().warning("Paralysis despawn: "+ex);}
+                actor=null;
+            }
             if(normal){
                 try{morning(bed.getWorld());}
                 catch(RuntimeException|LinkageError failure){plugin.getLogger().warning("Dawn skipped: "+failure);}
             }
-            finished=true;
             sky.leave(id);
             sessions.remove(id);
             packets.pending.remove(id);

@@ -243,6 +243,19 @@ public final class DreamChecks {
         check(slow.advance(seconds(14))==STABILIZING && slow.advance(seconds(15))==EXPLORING);
         var api=new AvatarChecks();
         PacketEvents.setAPI(api);
+        var guard=new DreamPackets();
+        var leaveBed=com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientEntityAction.Action.LEAVE_BED;
+        check(!guard.blocked(sleeper,leaveBed));
+        guard.paralysis.add(sleeper);
+        check(guard.blocked(sleeper,leaveBed) && !guard.blocked(awake,leaveBed));
+        for(var action:com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientEntityAction.Action.values())
+            check(guard.blocked(sleeper,action)==(action==leaveBed));
+        guard.paralysis.remove(sleeper);
+        check(!guard.blocked(sleeper,leaveBed));
+        int roars=0;
+        for(int frame=0;frame<400;frame++)if(SleepVote.paralysisRoar(frame-1,frame)){check(frame==370);roars++;}
+        check(roars==1 && SleepVote.paralysisRoar(369,372) && !SleepVote.paralysisRoar(372,373));
+        System.out.println("PASS: paralysis leave-bed guard scoped to sleeper, cleanup, Warden cue at 18.5s, missed frame");
         var clone=new PacketAvatar(HerobrineController.freshProfile("normal","signature"),15);
         clone.sleeping(new Object(),"player",new org.bukkit.Location(null,-.5,65,41.5));
         var meta=((WrapperPlayServerEntityMetadata)api.sent.getLast()).getEntityMetadata();

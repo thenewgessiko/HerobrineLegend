@@ -1685,9 +1685,9 @@ public final class HerobrineController implements Listener {
         if(fallback==null) fallback=base.clone().add(base.getDirection().setY(0).multiply(1.25));
         return actor.spawnPrivateDream(p,fallback);
     }
-    HerobrineController bedsideActor(Player p,Location bed){
+    HerobrineController bedsideActor(Player p,Location bed,boolean front){
         if(!supportsImpostor(p))throw new IllegalStateException("Incompatible dream mannequin protocol");
-        Location at=BedsideFloor.find(bed,p.getEyeLocation());
+        Location at=BedsideFloor.find(bed,p.getEyeLocation(),front);
         if(at==null)return null;
         var actor=new HerobrineController(this);
         actor.target=p;

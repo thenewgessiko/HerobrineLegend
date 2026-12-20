@@ -44,6 +44,11 @@ public class DimensionChecks {
             var ideal=center.clone().add(dir[0]*2,0,dir[1]*2);
             var spot=BedsideFloor.choose(center,dir[0],dir[1],(x,z,y)->y,loc->true);
             check(spot.equals(ideal));
+            var front=BedsideFloor.choose(center,dir[0],dir[1],(x,z,y)->y,loc->true,true);
+            check(front.equals(center.clone().add(dir[0]*3,0,dir[1]*3)));
+            check(BedsideFloor.choose(center,dir[0],dir[1],(x,z,y)->y,loc->!loc.equals(front),true).equals(ideal));
+            check(BedsideFloor.choose(center,dir[0],dir[1],(x,z,y)->y,
+                    loc->(loc.getX()-center.getX())*dir[0]+(loc.getZ()-center.getZ())*dir[1]<2,true)==null);
             var side=BedsideFloor.choose(center,dir[0],dir[1],(x,z,y)->y-.5,loc->loc.getBlockX()!=ideal.getBlockX() || loc.getBlockZ()!=ideal.getBlockZ());
             check(side!=null && side.getY()==64.5);
         }
